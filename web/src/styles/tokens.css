@@ -418,6 +418,34 @@ p, li {
   contain-intrinsic-size: 0 120px;
 }
 
+/* Balanced flex wrap (progressive enhancement; falls back to wrap) */
+.gc-wrap-balance {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+}
+
+/* Subgrid-aligned landing feature cards (cascade fallback when subgrid unsupported) */
+.gc-feature-card-grid {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+@supports (grid-template-rows: subgrid) {
+  @media (min-width: 640px) {
+    .gc-feature-card-grid {
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
 /* ==========================================================================
    5. NATIVE <dialog> BOTTOM SHEET / MODAL (Modern Web Guidance)
    ========================================================================== */
