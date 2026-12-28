@@ -1,11 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import {
   CheckIcon,
   ChevronRightIcon,
   ClipboardListIcon,
-  CopyIcon,
-  KeyIcon,
   PlusIcon,
   RefreshCwIcon,
   ShieldIcon,
@@ -17,7 +15,6 @@ import {
 import {
   Badge,
   Button,
-  Card,
   CopyButton,
   DialogSheet,
   FieldLabel,
@@ -94,6 +91,53 @@ const PRESET_ORDER: readonly BuiltinTokenPreset[] = [
 
 type ExpiryOption = '30' | '90' | '365' | 'never';
 type ConnectTab = 'prompt' | 'mcp' | 'cli' | 'telegram';
+
+export function maskSecretToken(secret: string): string {
+  const s = secret.trim();
+  if (!s) return '';
+  if (s.length <= 10) return '••••••••••••';
+  const head = s.slice(0, Math.min(6, Math.floor(s.length / 4)));
+  const tail = s.slice(-4);
+  return `${head}••••••••••••${tail}`;
+}
+
+export function SecretEyeIcon({ revealed }: { revealed: boolean }) {
+  if (revealed) {
+    return (
+      <svg
+        width="15"
+        height="15"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+        <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+        <line x1="2" y1="2" x2="22" y2="22" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
 
 export function normalizeTokenPreset(raw?: string | null): TokenPreset {
   if (raw === 'readonly' || raw === 'recorder' || raw === 'manager' || raw === 'custom') {
@@ -193,36 +237,6 @@ function auditStatusLabelKey(status: string): string {
   return 'agent.status.error';
 }
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // fall through to execCommand fallback for plain HTTP LAN
-    }
-  }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    ta.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-function hasActiveTextSelection(): boolean {
-  if (typeof window === 'undefined') return false;
-  const sel = window.getSelection();
-  return Boolean(sel && sel.toString().length > 0);
-}
-
 export function ApiAccessSection() {
   const { timezone, user, familyName } = useApp();
   const { locale, t } = useI18n();
@@ -246,45 +260,19 @@ export function ApiAccessSection() {
   const [expiry, setExpiry] = useState<ExpiryOption>('90');
   const [creating, setCreating] = useState(false);
 
-  // One-Time Plaintext Reveal Banner + Quick Connect Tabs
+  // One-Time Token Banner (Masked by default!) + Quick Connect Tabs
   const [freshToken, setFreshToken] = useState<{
     token: string;
     item: ScopedApiTokenItem;
   } | null>(null);
+  const [revealSecret, setRevealSecret] = useState(false);
   const [connectTab, setConnectTab] = useState<ConnectTab>('prompt');
-  // Click-to-copy shimmer micro-craft state for token & code snippet containers
-  const [tokenBoxCopied, setTokenBoxCopied] = useState(false);
-  const [tokenBoxSeq, setTokenBoxSeq] = useState(0);
-  const tokenBoxTimerRef = useRef<number | null>(null);
-
-  const [snippetCopied, setSnippetCopied] = useState(false);
-  const [snippetSeq, setSnippetSeq] = useState(0);
-  const snippetTimerRef = useRef<number | null>(null);
 
   // Optional client-only quick-fill fields (NEVER sent to GanCook server)
   const [fillOpen, setFillOpen] = useState(false);
   const [localLlmKey, setLocalLlmKey] = useState('');
   const [localTgToken, setLocalTgToken] = useState('');
   const [localTgUid, setLocalTgUid] = useState('');
-
-  useEffect(() => {
-    return () => {
-      if (tokenBoxTimerRef.current !== null) {
-        window.clearTimeout(tokenBoxTimerRef.current);
-      }
-      if (snippetTimerRef.current !== null) {
-        window.clearTimeout(snippetTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    setSnippetCopied(false);
-    if (snippetTimerRef.current !== null) {
-      window.clearTimeout(snippetTimerRef.current);
-      snippetTimerRef.current = null;
-    }
-  }, [connectTab, freshToken?.token]);
 
   // Expanded scope tags per token row
   const [expandedTokenId, setExpandedTokenId] = useState<string | null>(null);
@@ -376,6 +364,7 @@ export function ApiAccessSection() {
         expiresInDays,
       });
       setFreshToken({ token: res.token, item: res.item });
+      setRevealSecret(false);
       setConnectTab('prompt');
       setFillOpen(false);
       setLocalLlmKey('');
@@ -511,33 +500,23 @@ export function ApiAccessSection() {
     ].join('\n');
   }, [apiOrigin, connectTab, familyName, freshToken, localLlmKey, localTgToken, localTgUid, locale, t, user?.name]);
 
-  const handleCopyTokenBox = async () => {
-    if (!freshToken || hasActiveTextSelection()) return;
-    const ok = await copyTextToClipboard(freshToken.token);
-    if (!ok) return;
-    setTokenBoxCopied(true);
-    setTokenBoxSeq((s) => s + 1);
-    if (tokenBoxTimerRef.current !== null) {
-      window.clearTimeout(tokenBoxTimerRef.current);
-    }
-    tokenBoxTimerRef.current = window.setTimeout(() => {
-      setTokenBoxCopied(false);
-    }, 1500);
-  };
+  const displayedToken = useMemo(() => {
+    if (!freshToken) return '';
+    return revealSecret ? freshToken.token : maskSecretToken(freshToken.token);
+  }, [freshToken, revealSecret]);
 
-  const handleCopySnippetBox = async () => {
-    if (!quickConnectSnippet || hasActiveTextSelection()) return;
-    const ok = await copyTextToClipboard(quickConnectSnippet);
-    if (!ok) return;
-    setSnippetCopied(true);
-    setSnippetSeq((s) => s + 1);
-    if (snippetTimerRef.current !== null) {
-      window.clearTimeout(snippetTimerRef.current);
+  const displayedSnippet = useMemo(() => {
+    if (!freshToken || !quickConnectSnippet) return '';
+    if (revealSecret) return quickConnectSnippet;
+    let masked = quickConnectSnippet.split(freshToken.token).join(maskSecretToken(freshToken.token));
+    if (localLlmKey.trim()) {
+      masked = masked.split(localLlmKey.trim()).join(maskSecretToken(localLlmKey.trim()));
     }
-    snippetTimerRef.current = window.setTimeout(() => {
-      setSnippetCopied(false);
-    }, 1500);
-  };
+    if (localTgToken.trim()) {
+      masked = masked.split(localTgToken.trim()).join(maskSecretToken(localTgToken.trim()));
+    }
+    return masked;
+  }, [freshToken, localLlmKey, localTgToken, quickConnectSnippet, revealSecret]);
 
   const quickConnectHintKey =
     connectTab === 'prompt'
@@ -561,29 +540,24 @@ export function ApiAccessSection() {
 
   return (
     <>
-      <Card variant="inset">
-        {/* 1. Header Section */}
-        <div className="space-y-3 px-4 py-4">
+      <section className="space-y-4 border-t border-hairline pt-6" data-api-access-section="true">
+        {/* 1. Flat Header Section */}
+        <div className="space-y-2.5">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-brand-wash-border bg-brand-wash text-brand-text shadow-[var(--sheen-top)]">
-                <KeyIcon size={17} duotone />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
-                  {t('agent.title')}
-                </h2>
-                <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
-                  {t('agent.subtitle')}
-                </p>
-              </div>
+            <div className="min-w-0">
+              <h2 className="text-[19px] font-bold leading-[26px] tracking-[-0.02em] text-ink">
+                {t('agent.title')}
+              </h2>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-ink-muted">
+                {t('agent.subtitle')}
+              </p>
             </div>
 
             <Button
-              variant="brand"
-              size="sm"
-              className="shrink-0"
-              leadingIcon={<PlusIcon ref={createBtnHover.ref} size={14} />}
+              variant="primary"
+              size="md"
+              className="shrink-0 px-4 text-[14px]"
+              leadingIcon={<PlusIcon ref={createBtnHover.ref} size={15} />}
               onClick={openCreateSheet}
               {...createBtnHover.triggerProps}
             >
@@ -591,305 +565,273 @@ export function ApiAccessSection() {
             </Button>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl border border-hairline-soft bg-surface-muted/60 px-3 py-2 text-[11px] font-medium text-ink-secondary">
-            <ShieldIcon size={13} className="shrink-0 text-success" />
-            <span className="leading-snug">{t('agent.redlineNote')}</span>
+          <div className="flex items-start gap-2 rounded-[14px] bg-surface-muted/75 px-3.5 py-2.5 text-[12px] leading-relaxed text-ink-secondary">
+            <ShieldIcon size={14} className="mt-0.5 shrink-0 text-success" />
+            <span>{t('agent.redlineNote')}</span>
           </div>
         </div>
 
-        {/* 2. One-Time Plaintext Reveal Banner + Quick Connect Tabs */}
+        {/* 2. One-Time Token Banner (Masked by Default) + Quick Connect */}
         <AnimatePresence initial={false}>
           {freshToken && (
             <m.div
               key="fresh-token-banner"
+              data-api-secret-banner="true"
               initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
               animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
               transition={{ duration: DURATIONS.base, ease: EASINGS.out }}
-              className="bg-brand-wash/55 px-4 py-4"
+              className="space-y-3.5 rounded-[18px] border border-brand-wash-border bg-brand-wash/45 p-4"
             >
-              <div className="space-y-3 rounded-2xl border border-brand-wash-border bg-surface p-3.5 shadow-[var(--shadow-elev-1)]">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <SparklesIcon size={14} className="shrink-0 text-brand-text" />
-                      <span className="text-xs font-semibold text-ink">
-                        {t('agent.revealTitle')}
-                      </span>
-                      <Badge
-                        tone={presetBadgeTone(normalizeTokenPreset(freshToken.item.preset))}
-                        size="xs"
-                      >
-                        {t(`agent.preset.${normalizeTokenPreset(freshToken.item.preset)}`)}
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-ink-muted">
-                      {t('agent.revealWarn')}
-                    </p>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <SparklesIcon size={14} className="shrink-0 text-brand-text" />
+                    <span className="text-[14px] font-semibold text-ink">
+                      {t('agent.revealTitle')}
+                    </span>
+                    <Badge
+                      tone={presetBadgeTone(normalizeTokenPreset(freshToken.item.preset))}
+                      size="xs"
+                    >
+                      {t(`agent.preset.${normalizeTokenPreset(freshToken.item.preset)}`)}
+                    </Badge>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={t('common.close')}
-                    onClick={() => setFreshToken(null)}
-                    className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink"
-                  >
-                    <XIcon size={15} />
-                  </button>
+                  <p className="text-[12px] leading-relaxed text-ink-muted">
+                    {t('agent.revealWarn')}
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  aria-label={t('common.close')}
+                  onClick={() => setFreshToken(null)}
+                  className="-mr-1.5 -mt-1.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                >
+                  <XIcon size={16} />
+                </button>
+              </div>
 
-                {/* Clickable-to-Copy Plaintext Token Box with Shimmer Sweep */}
-                <div
+              {/* Pure Read-Only Masked Token Display + Native >=44x44 Show/Hide & Copy Buttons */}
+              <div
+                data-api-secret-box="true"
+                className="space-y-2.5 rounded-[14px] border border-hairline bg-surface p-3"
+              >
+                <code
+                  data-api-secret-value="true"
+                  data-masked={revealSecret ? 'false' : 'true'}
                   className={cn(
-                    'relative flex items-center gap-2 overflow-hidden rounded-xl border p-2.5',
-                    'transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)]',
-                    tokenBoxCopied
-                      ? 'border-[var(--tone-success-border)] bg-success-bg/55'
-                      : 'border-brand-wash-border bg-brand-wash/45 hover:border-brand-strong/70',
+                    'block break-all font-mono text-[12.5px] leading-relaxed font-semibold text-ink',
+                    revealSecret ? 'select-all' : 'select-none',
                   )}
                 >
-                  {tokenBoxCopied && (
-                    <span
-                      key={`tok-glint-${tokenBoxSeq}`}
-                      aria-hidden="true"
-                      className="gc-glint pointer-events-none absolute inset-0"
-                    />
-                  )}
-                  <div
-                    role="button"
-                    tabIndex={0}
+                  {displayedToken}
+                </code>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-api-secret-toggle="true"
+                    aria-pressed={revealSecret}
                     aria-label={
-                      tokenBoxCopied ? t('common.copied') : t('common.copy')
+                      revealSecret
+                        ? locale === 'zh'
+                          ? '隐藏密钥'
+                          : 'Hide token'
+                        : locale === 'zh'
+                          ? '显示密钥'
+                          : 'Reveal token'
                     }
-                    onClick={() => void handleCopyTokenBox()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void handleCopyTokenBox();
-                      }
-                    }}
-                    className="relative z-10 min-w-0 flex-1 cursor-pointer rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+                    onClick={() => setRevealSecret((v) => !v)}
+                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]"
                   >
-                    <code className="block break-all font-mono text-xs font-semibold text-ink">
-                      {freshToken.token}
-                    </code>
-                  </div>
-                  <div className="relative z-10 shrink-0">
-                    <CopyButton
-                      text={freshToken.token}
-                      label={tokenBoxCopied ? t('common.copied') : t('common.copy')}
-                    />
-                  </div>
+                    <span className="inline-flex h-[36px] items-center gap-1.5 rounded-full border border-hairline bg-surface-muted/75 px-3.5 text-[12.5px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink">
+                      <SecretEyeIcon revealed={revealSecret} />
+                      <span>
+                        {revealSecret
+                          ? locale === 'zh'
+                            ? '隐藏'
+                            : 'Hide'
+                          : locale === 'zh'
+                            ? '显示'
+                            : 'Show'}
+                      </span>
+                    </span>
+                  </button>
+
+                  <CopyButton
+                    text={freshToken.token}
+                    label={t('common.copy')}
+                  />
+                </div>
+              </div>
+
+              {!revealSecret && (
+                <p className="text-[11.5px] leading-relaxed text-ink-muted">
+                  {locale === 'zh'
+                    ? '为防肩窥，密钥与配置代码默认遮蔽；点「复制」将复制完整明文，或点「显示」核对。'
+                    : 'Masked by default for privacy — Copy still copies the full secret, or tap Show to inspect.'}
+                </p>
+              )}
+
+              {/* Quick Connect Tabs (Agent Prompt / MCP / CLI / Docker .env) */}
+              <div className="space-y-2.5 border-t border-hairline-soft pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-ink">
+                    {t('agent.connectTitle')}
+                  </span>
+                  <CopyButton
+                    text={quickConnectSnippet}
+                    label={
+                      connectTab === 'prompt'
+                        ? t('agent.copyPrompt')
+                        : t('common.copy')
+                    }
+                  />
                 </div>
 
-                {/* Quick Connect Tabs (Agent Prompt / MCP / CLI / Docker .env) */}
-                <div className="space-y-2.5 pt-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-ink">
-                      {t('agent.connectTitle')}
-                    </span>
-                    <CopyButton
-                      text={quickConnectSnippet}
-                      label={
-                        connectTab === 'prompt'
-                          ? t('agent.copyPrompt')
-                          : t('common.copy')
-                      }
-                    />
-                  </div>
+                <Segmented<ConnectTab>
+                  value={connectTab}
+                  onChange={setConnectTab}
+                  layoutId="agent-connect-tab"
+                  size="sm"
+                  ariaLabel={t('agent.connectTitle')}
+                  options={[
+                    { value: 'prompt', label: t('agent.tab.prompt') },
+                    { value: 'mcp', label: t('agent.tab.mcp') },
+                    { value: 'cli', label: t('agent.tab.cli') },
+                    { value: 'telegram', label: t('agent.tab.telegram') },
+                  ]}
+                />
 
-                  <Segmented<ConnectTab>
-                    value={connectTab}
-                    onChange={setConnectTab}
-                    layoutId="agent-connect-tab"
-                    size="sm"
-                    ariaLabel={t('agent.connectTitle')}
-                    options={[
-                      { value: 'prompt', label: t('agent.tab.prompt') },
-                      { value: 'mcp', label: t('agent.tab.mcp') },
-                      { value: 'cli', label: t('agent.tab.cli') },
-                      { value: 'telegram', label: t('agent.tab.telegram') },
-                    ]}
-                  />
+                <p className="text-[12px] leading-relaxed text-ink-muted">
+                  {t(quickConnectHintKey)}
+                </p>
 
-                  <p className="text-[11px] leading-relaxed text-ink-muted">
-                    {t(quickConnectHintKey)}
-                  </p>
+                {(connectTab === 'prompt' || connectTab === 'telegram') && (
+                  <div className="rounded-[14px] border border-hairline bg-surface/80 px-3">
+                    <button
+                      type="button"
+                      aria-expanded={fillOpen}
+                      onClick={() => setFillOpen((v) => !v)}
+                      className="flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 text-left text-[12px] font-medium text-ink-secondary hover:text-ink"
+                    >
+                      <span>{t('agent.promptFillToggle')}</span>
+                      <ChevronRightIcon
+                        size={14}
+                        className={cn(
+                          'shrink-0 transition-transform duration-150 ease-[var(--ease-out)]',
+                          fillOpen && 'rotate-90',
+                        )}
+                      />
+                    </button>
 
-                  {(connectTab === 'prompt' || connectTab === 'telegram') && (
-                    <div className="rounded-xl border border-hairline bg-surface-muted/45 px-3 py-2">
-                      <button
-                        type="button"
-                        aria-expanded={fillOpen}
-                        onClick={() => setFillOpen((v) => !v)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-[11px] font-medium text-ink-secondary hover:text-ink"
-                      >
-                        <span>{t('agent.promptFillToggle')}</span>
-                        <ChevronRightIcon
-                          size={13}
-                          className={cn(
-                            'shrink-0 transition-transform duration-150 ease-[var(--ease-out)]',
-                            fillOpen && 'rotate-90',
-                          )}
-                        />
-                      </button>
-
-                      <AnimatePresence initial={false}>
-                        {fillOpen && (
-                          <m.div
-                            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
-                            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                            transition={SPRINGS.gentle}
-                            className="overflow-hidden"
-                          >
-                            <div className="grid gap-2 pt-2.5">
+                    <AnimatePresence initial={false}>
+                      {fillOpen && (
+                        <m.div
+                          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                          animate={reduceMotion ? { opacity: 1 } : { opacity: 1, height: 'auto' }}
+                          exit={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                          transition={SPRINGS.gentle}
+                          className="overflow-hidden"
+                        >
+                          <div className="grid gap-2.5 pb-3 pt-1">
+                            <div>
+                              <FieldLabel htmlFor="local-llm-key" className="text-[12px]">
+                                {t('agent.promptLlmKey')}
+                              </FieldLabel>
+                              <Input
+                                id="local-llm-key"
+                                type="password"
+                                autoComplete="off"
+                                value={localLlmKey}
+                                placeholder={t('agent.promptLlmKeyPh')}
+                                onChange={(e) => setLocalLlmKey(e.target.value)}
+                              />
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                               <div>
-                                <FieldLabel htmlFor="local-llm-key" className="text-[11px]">
-                                  {t('agent.promptLlmKey')}
+                                <FieldLabel htmlFor="local-tg-token" className="text-[12px]">
+                                  {t('agent.promptTgToken')}
                                 </FieldLabel>
                                 <Input
-                                  id="local-llm-key"
+                                  id="local-tg-token"
                                   type="password"
                                   autoComplete="off"
-                                  value={localLlmKey}
-                                  placeholder={t('agent.promptLlmKeyPh')}
-                                  onChange={(e) => setLocalLlmKey(e.target.value)}
+                                  value={localTgToken}
+                                  placeholder={t('agent.promptTgTokenPh')}
+                                  onChange={(e) => setLocalTgToken(e.target.value)}
                                 />
                               </div>
-                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                <div>
-                                  <FieldLabel htmlFor="local-tg-token" className="text-[11px]">
-                                    {t('agent.promptTgToken')}
-                                  </FieldLabel>
-                                  <Input
-                                    id="local-tg-token"
-                                    type="password"
-                                    autoComplete="off"
-                                    value={localTgToken}
-                                    placeholder={t('agent.promptTgTokenPh')}
-                                    onChange={(e) => setLocalTgToken(e.target.value)}
-                                  />
-                                </div>
-                                <div>
-                                  <FieldLabel htmlFor="local-tg-uid" className="text-[11px]">
-                                    {t('agent.promptTgUid')}
-                                  </FieldLabel>
-                                  <Input
-                                    id="local-tg-uid"
-                                    inputMode="numeric"
-                                    autoComplete="off"
-                                    value={localTgUid}
-                                    placeholder={t('agent.promptTgUidPh')}
-                                    onChange={(e) => setLocalTgUid(e.target.value)}
-                                  />
-                                </div>
+                              <div>
+                                <FieldLabel htmlFor="local-tg-uid" className="text-[12px]">
+                                  {t('agent.promptTgUid')}
+                                </FieldLabel>
+                                <Input
+                                  id="local-tg-uid"
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  value={localTgUid}
+                                  placeholder={t('agent.promptTgUidPh')}
+                                  onChange={(e) => setLocalTgUid(e.target.value)}
+                                />
                               </div>
                             </div>
-                          </m.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  )}
-
-                  {/* Click-to-Copy Interactive Snippet Box (preserves drag selection + one-shot .gc-glint shimmer) */}
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-label={
-                      snippetCopied
-                        ? t('common.copied')
-                        : `${t('common.copy')} ${snippetTagLabel}`
-                    }
-                    onClick={() => void handleCopySnippetBox()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void handleCopySnippetBox();
-                      }
-                    }}
-                    className={cn(
-                      'group/code relative cursor-pointer overflow-hidden rounded-xl border bg-hero-dark',
-                      'transition-[border-color,box-shadow] duration-150 ease-[var(--ease-out)]',
-                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
-                      snippetCopied
-                        ? 'border-[var(--tone-success-solid)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--tone-success-solid)_35%,transparent)]'
-                        : 'border-white/12 hover:border-brand/60 hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--brand-solid)_22%,transparent)]',
-                    )}
-                  >
-                    {snippetCopied && (
-                      <span
-                        key={`snippet-glint-${snippetSeq}`}
-                        aria-hidden="true"
-                        className="gc-glint pointer-events-none absolute inset-0 z-20"
-                      />
-                    )}
-
-                    {/* Micro Terminal Header Bar */}
-                    <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-3 py-1.5">
-                      <span className="font-mono text-[10px] font-semibold tracking-[0.04em] text-[var(--ink-on-dark-muted)]">
-                        {snippetTagLabel}
-                      </span>
-
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        {snippetCopied ? (
-                          <m.span
-                            key="snippet-copied"
-                            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
-                            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-                            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
-                            transition={SPRINGS.snappy}
-                            className="inline-flex items-center gap-1 rounded-full bg-success-bg/90 px-2 py-0.5 text-[10px] font-semibold text-success"
-                          >
-                            <CheckIcon size={11} strokeWidth={2.5} />
-                            <span>{t('common.copied')}</span>
-                          </m.span>
-                        ) : (
-                          <m.span
-                            key="snippet-idle"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: DURATIONS.instant }}
-                            className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ink-on-dark-muted)] transition-colors duration-150 group-hover/code:text-[var(--ink-on-dark)]"
-                          >
-                            <CopyIcon size={11} />
-                            <span>
-                              {locale === 'zh' ? '点击整块复制' : 'Click to copy'}
-                            </span>
-                          </m.span>
-                        )}
-                      </AnimatePresence>
-                    </div>
-
-                    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--ink-on-dark)]">
-                      <code>{quickConnectSnippet}</code>
-                    </pre>
+                          </div>
+                        </m.div>
+                      )}
+                    </AnimatePresence>
                   </div>
+                )}
+
+                {/* Read-Only Scrollable Snippet Box (Masked Preview; use Copy button above for full plaintext) */}
+                <div className="overflow-hidden rounded-[14px] border border-white/12 bg-hero-dark">
+                  <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-3 py-2">
+                    <span className="font-mono text-[10.5px] font-semibold tracking-[0.04em] text-[var(--ink-on-dark-muted)]">
+                      {snippetTagLabel}
+                    </span>
+                    <span className="text-[10.5px] font-medium text-[var(--ink-on-dark-muted)]">
+                      {revealSecret
+                        ? locale === 'zh'
+                          ? '明文预览'
+                          : 'Plaintext'
+                        : locale === 'zh'
+                          ? '密钥已遮蔽'
+                          : 'Secret masked'}
+                    </span>
+                  </div>
+
+                  <pre
+                    data-api-snippet-preview="true"
+                    className="max-h-64 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--ink-on-dark)]"
+                  >
+                    <code>{displayedSnippet}</code>
+                  </pre>
                 </div>
               </div>
             </m.div>
           )}
         </AnimatePresence>
 
-        {/* 3. Active Personal Tokens List */}
-        <div className="space-y-3 px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="shrink-0 text-xs font-semibold tracking-[0.01em] text-ink-secondary">
-              {t('agent.activeTokens')}
-            </span>
-            <Badge tone="neutral" size="xs" className="font-mono tabular-nums">
-              {tokens.length}
-            </Badge>
-            <div className="h-px flex-1 bg-hairline-soft" aria-hidden="true" />
+        {/* 3. Active Personal Tokens — Flat Hairline List */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-semibold text-ink-secondary">
+                {t('agent.activeTokens')}
+              </span>
+              <span className="text-[12px] font-semibold tabular-nums text-ink-muted">
+                {tokens.length}
+              </span>
+            </div>
             <button
               type="button"
               aria-label={t('common.retry')}
               disabled={refreshing}
               onClick={() => void loadData(true)}
-              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink disabled:opacity-45"
+              className="-mr-2 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
             >
               <RefreshCwIcon
-                size={14}
+                size={15}
                 className={cn(refreshing && 'animate-spin')}
               />
             </button>
@@ -901,16 +843,16 @@ export function ApiAccessSection() {
               <Skeleton className="h-16 w-full rounded-xl" />
             </div>
           ) : tokens.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-hairline bg-surface-muted/40 px-4 py-5 text-center">
-              <p className="text-xs font-semibold text-ink-secondary">
+            <div className="rounded-[16px] bg-surface-muted/55 px-4 py-6 text-center">
+              <p className="text-[14px] font-semibold text-ink-secondary">
                 {t('agent.emptyTokens')}
               </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
+              <p className="mt-1 text-[12px] leading-relaxed text-ink-muted">
                 {t('agent.emptyTokensHint')}
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-hairline-soft rounded-2xl border border-hairline bg-surface">
+            <div className="divide-y divide-hairline-soft border-y border-hairline">
               {tokens.map((tok) => {
                 const normPreset = normalizeTokenPreset(tok.preset);
                 const scopes = Array.isArray(tok.scopes) ? tok.scopes : [];
@@ -918,50 +860,52 @@ export function ApiAccessSection() {
                 const scopesExpanded = expandedTokenId === tok.id;
 
                 return (
-                  <div key={tok.id} className="space-y-2 px-3.5 py-3">
+                  <div key={tok.id} className="space-y-1.5 py-3">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold text-ink">
+                          <span className="truncate text-[15px] font-semibold text-ink">
                             {tok.name}
                           </span>
                           <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-ink-secondary">
-                            {tok.prefix}…
+                            {tok.prefix}••••
                           </code>
                           <Badge tone={presetBadgeTone(normPreset)} size="xs">
                             {t(`agent.preset.${normPreset}`)}
                           </Badge>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
                           <button
                             type="button"
                             aria-expanded={scopesExpanded}
                             onClick={() =>
                               setExpandedTokenId(scopesExpanded ? null : tok.id)
                             }
-                            className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-md border border-hairline bg-surface-muted/80 px-1.5 font-mono text-[11px] font-medium tabular-nums text-ink-secondary transition-colors duration-150 hover:border-hairline-strong hover:text-ink"
+                            className="-my-1.5 -ms-1 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center px-1 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
                           >
-                            <span>{t('agent.scopeCount', { n: scopes.length })}</span>
-                            <ChevronRightIcon
-                              size={11}
-                              className={cn(
-                                'transition-transform duration-150 ease-[var(--ease-out)]',
-                                scopesExpanded && 'rotate-90',
-                              )}
-                            />
+                            <span className="inline-flex h-6 items-center gap-1 rounded-full bg-surface-muted px-2 text-[11px] font-medium tabular-nums text-ink-secondary transition-colors hover:text-ink">
+                              <span>{t('agent.scopeCount', { n: scopes.length })}</span>
+                              <ChevronRightIcon
+                                size={11}
+                                className={cn(
+                                  'transition-transform duration-150 ease-[var(--ease-out)]',
+                                  scopesExpanded && 'rotate-90',
+                                )}
+                              />
+                            </span>
                           </button>
 
                           <Badge
                             tone={expiryInfo.tone}
                             size="xs"
                             shape="tag"
-                            className="font-mono tabular-nums"
+                            className="tabular-nums"
                           >
                             {expiryInfo.label}
                           </Badge>
 
-                          <span className="font-mono tabular-nums text-ink-muted">
+                          <span className="tabular-nums text-ink-muted">
                             {tok.lastUsedAt
                               ? t('agent.lastUsedRel', {
                                   t: formatRelativeTime(tok.lastUsedAt, t, timezone),
@@ -973,8 +917,9 @@ export function ApiAccessSection() {
 
                       <Button
                         variant="danger"
-                        size="sm"
-                        leadingIcon={<Trash2Icon size={13} />}
+                        size="md"
+                        className="shrink-0 px-3.5 text-[13px]"
+                        leadingIcon={<Trash2Icon size={14} />}
                         onClick={() => setRevokeTarget(tok)}
                       >
                         {t('token.revoke')}
@@ -990,11 +935,11 @@ export function ApiAccessSection() {
                           transition={SPRINGS.gentle}
                           className="overflow-hidden"
                         >
-                          <div className="flex flex-wrap gap-1 pt-1">
+                          <div className="flex flex-wrap gap-1.5 pb-1 pt-0.5">
                             {scopes.map((sc) => (
                               <code
                                 key={sc}
-                                className="rounded-md border border-hairline-soft bg-surface-muted/70 px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
+                                className="rounded-md bg-surface-muted px-2 py-0.5 font-mono text-[10.5px] text-ink-secondary"
                               >
                                 {sc}
                               </code>
@@ -1010,8 +955,8 @@ export function ApiAccessSection() {
           )}
         </div>
 
-        {/* 4. Recent Agent Activity Timeline (agent_audit_logs) */}
-        <div>
+        {/* 4. Recent Agent Activity Timeline — Flat Collapsible Section */}
+        <div className="border-b border-hairline">
           <button
             type="button"
             aria-expanded={activityOpen}
@@ -1019,19 +964,17 @@ export function ApiAccessSection() {
               setActivityTouched(true);
               setActivityOpen((o) => !o);
             }}
-            className="flex min-h-[50px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-100 hover:bg-surface-hover active:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+            className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-3 py-2 text-left transition-colors duration-150 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-surface-muted/85 text-ink-secondary shadow-[var(--sheen-top)]">
-                <ClipboardListIcon size={15} duotone />
-              </span>
-              <span className="truncate text-xs font-semibold text-ink">
+              <ClipboardListIcon size={16} duotone className="shrink-0 text-ink-muted" />
+              <span className="truncate text-[14px] font-semibold text-ink">
                 {t('agent.activityTitle')}
               </span>
               {recentLogs.length > 0 && (
-                <Badge tone="neutral" size="xs" className="font-mono tabular-nums">
+                <span className="text-[12px] font-medium tabular-nums text-ink-muted">
                   {t('agent.activityCount', { n: recentLogs.length })}
-                </Badge>
+                </span>
               )}
             </div>
             <ChevronRightIcon
@@ -1052,13 +995,13 @@ export function ApiAccessSection() {
                 transition={SPRINGS.gentle}
                 className="overflow-hidden"
               >
-                <div className="border-t border-hairline-soft px-4 pb-4 pt-3">
+                <div className="border-t border-hairline-soft pb-4 pt-3">
                   {recentLogs.length === 0 ? (
-                    <p className="rounded-xl bg-surface-muted/45 px-3.5 py-3 text-center text-xs text-ink-muted">
+                    <p className="rounded-[12px] bg-surface-muted/50 px-3.5 py-3 text-center text-[12px] text-ink-muted">
                       {t('agent.activityEmpty')}
                     </p>
                   ) : (
-                    <ol className="relative space-y-3 border-s border-hairline ps-4 ms-1.5">
+                    <ol className="relative ms-1.5 space-y-3 border-s border-hairline ps-4">
                       {recentLogs.map((log) => {
                         const tone = auditStatusTone(log.status);
                         const isOk = tone === 'success';
@@ -1067,22 +1010,22 @@ export function ApiAccessSection() {
                             <span
                               aria-hidden="true"
                               className={cn(
-                                'absolute -start-[21px] top-1.5 size-2 rounded-full ring-2 ring-surface',
+                                'absolute -start-[21px] top-1.5 size-2 rounded-full ring-2 ring-canvas',
                                 isOk
                                   ? 'bg-[var(--tone-success-solid)]'
                                   : 'bg-danger-solid',
                               )}
                             />
                             <div className="flex items-start justify-between gap-2">
-                              <p className="text-xs font-medium leading-snug text-ink">
+                              <p className="text-[13px] font-medium leading-snug text-ink">
                                 {log.summary}
                               </p>
-                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-muted">
+                              <span className="shrink-0 text-[11px] tabular-nums text-ink-muted">
                                 {formatRelativeTime(log.createdAt, t, timezone)}
                               </span>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
+                              <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-ink-secondary">
                                 {log.action}
                               </code>
                               {log.tokenName && (
@@ -1106,7 +1049,7 @@ export function ApiAccessSection() {
             )}
           </AnimatePresence>
         </div>
-      </Card>
+      </section>
 
       {/* ===================================================================
           CREATE SCOPED API TOKEN SHEET
@@ -1128,7 +1071,7 @@ export function ApiAccessSection() {
               {t('common.cancel')}
             </Button>
             <Button
-              variant="brand"
+              variant="primary"
               loading={creating}
               disabled={!tokenName.trim() || selectedScopes.length === 0}
               onClick={() => void handleCreateSubmit()}
@@ -1156,10 +1099,10 @@ export function ApiAccessSection() {
             />
           </div>
 
-          {/* 3 One-Click Preset Cards */}
+          {/* 3 One-Click Preset Options */}
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-sm font-semibold text-ink">
+              <span className="text-[14px] font-semibold text-ink">
                 {t('agent.presetLabel')}
               </span>
               {preset === 'custom' && (
@@ -1180,11 +1123,11 @@ export function ApiAccessSection() {
                     aria-pressed={active}
                     onClick={() => handleSelectPreset(presetKey)}
                     className={cn(
-                      'gc-lift flex w-full cursor-pointer items-start gap-3 rounded-2xl border p-3.5 text-left',
-                      'transition-[transform,border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.985]',
+                      'flex min-h-[56px] w-full cursor-pointer items-start gap-3 rounded-[16px] border p-3.5 text-left',
+                      'transition-[transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.985]',
                       'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
                       active
-                        ? 'border-brand-strong bg-brand-wash/65 shadow-[var(--sheen-top),var(--shadow-elev-1)]'
+                        ? 'border-brand-strong bg-brand-wash/55'
                         : 'border-hairline bg-surface hover:border-hairline-strong hover:bg-surface-hover',
                     )}
                   >
@@ -1202,7 +1145,7 @@ export function ApiAccessSection() {
 
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-semibold text-ink">
+                        <span className="text-[14px] font-semibold text-ink">
                           {t(`agent.preset.${presetKey}`)}
                         </span>
                         {presetKey === 'recorder' && (
@@ -1214,12 +1157,12 @@ export function ApiAccessSection() {
                           tone={presetBadgeTone(presetKey)}
                           size="xs"
                           shape="tag"
-                          className="ms-auto font-mono tabular-nums"
+                          className="ms-auto tabular-nums"
                         >
                           {t('agent.scopeCount', { n: scopeCount })}
                         </Badge>
                       </div>
-                      <p className="text-xs leading-relaxed text-ink-muted">
+                      <p className="text-[12px] leading-relaxed text-ink-muted">
                         {t(`agent.preset.${presetKey}Desc`)}
                       </p>
                     </div>
@@ -1230,21 +1173,21 @@ export function ApiAccessSection() {
           </div>
 
           {/* Expandable Individual Scopes Checkboxes */}
-          <div className="overflow-hidden rounded-2xl border border-hairline bg-surface">
+          <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface">
             <button
               type="button"
               aria-expanded={customExpanded}
               onClick={() => setCustomExpanded((prev) => !prev)}
-              className="flex min-h-[46px] w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors duration-100 hover:bg-surface-hover"
+              className="flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors duration-100 hover:bg-surface-hover"
             >
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-ink">
+                <span className="text-[13px] font-semibold text-ink">
                   {t('agent.customScopesToggle')}
                 </span>
                 <Badge
                   tone={preset === 'custom' ? 'brand' : 'neutral'}
                   size="xs"
-                  className="font-mono tabular-nums"
+                  className="tabular-nums"
                 >
                   {t('agent.scopesSelected', { n: selectedScopes.length })}
                 </Badge>
@@ -1278,7 +1221,7 @@ export function ApiAccessSection() {
                           aria-checked={checked}
                           onClick={() => handleToggleScope(scope)}
                           className={cn(
-                            'flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left',
+                            'flex min-h-[46px] cursor-pointer items-center gap-2.5 rounded-[12px] border px-3 py-2 text-left',
                             'transition-[background-color,border-color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.98]',
                             checked
                               ? 'border-brand-wash-border bg-brand-wash/50'
@@ -1297,7 +1240,7 @@ export function ApiAccessSection() {
                             {checked && <CheckIcon size={11} strokeWidth={2.8} />}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-xs font-semibold text-ink">
+                            <span className="block truncate text-[12.5px] font-semibold text-ink">
                               {t(`agent.scope.${scope}`)}
                             </span>
                             <code className="block truncate font-mono text-[10px] text-ink-muted">
@@ -1315,7 +1258,7 @@ export function ApiAccessSection() {
 
           {/* Expiry Picker */}
           <div className="space-y-2">
-            <span className="block text-sm font-semibold text-ink">
+            <span className="block text-[14px] font-semibold text-ink">
               {t('agent.expiryLabel')}
             </span>
             <Segmented<ExpiryOption>
@@ -1368,12 +1311,12 @@ export function ApiAccessSection() {
         }
       >
         {revokeTarget && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-hairline bg-surface-muted/60 px-3.5 py-2.5">
-            <span className="text-sm font-semibold text-ink">
+          <div className="flex flex-wrap items-center gap-2 rounded-[14px] bg-surface-muted/70 px-3.5 py-2.5">
+            <span className="text-[14px] font-semibold text-ink">
               {revokeTarget.name}
             </span>
-            <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-xs text-ink-secondary">
-              {revokeTarget.prefix}…
+            <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[12px] text-ink-secondary">
+              {revokeTarget.prefix}••••
             </code>
             <Badge
               tone={presetBadgeTone(normalizeTokenPreset(revokeTarget.preset))}

@@ -136,12 +136,12 @@ export function getAvatarToneClass(name: string): string {
   return AVATAR_TONES[hash % AVATAR_TONES.length];
 }
 
+const CJK_AFFECTIONATE_PREFIXES = new Set(['小', '老', '大', '阿']);
+
 export function getInitials(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return '?';
   const chars = Array.from(trimmed);
-  if (chars.length <= 2) return trimmed;
-  // For Latin names, use first letter; for CJK names, use last 1-2 chars or first char
   const firstCode = chars[0].charCodeAt(0);
   if (firstCode < 128) {
     const words = trimmed.split(/\s+/);
@@ -149,6 +149,10 @@ export function getInitials(name: string): string {
       return (words[0][0] + words[1][0]).toUpperCase();
     }
     return chars.slice(0, 2).join('').toUpperCase();
+  }
+  // For CJK nicknames like 小杜 / 小林 / 老王, use the distinctive single character
+  if (chars.length === 2 && CJK_AFFECTIONATE_PREFIXES.has(chars[0])) {
+    return chars[1];
   }
   return chars[0];
 }

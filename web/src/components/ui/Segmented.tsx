@@ -18,6 +18,7 @@ export interface SegmentedProps<T extends string> {
   ariaLabel?: string;
   size?: 'sm' | 'md';
   fullWidth?: boolean;
+  pills?: boolean;
   className?: string;
 }
 
@@ -29,6 +30,7 @@ export function Segmented<T extends string>({
   ariaLabel,
   size = 'md',
   fullWidth = true,
+  pills = false,
   className,
 }: SegmentedProps<T>) {
   const reduce = useReducedMotion();
@@ -38,8 +40,8 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex items-center rounded-[15px] bg-surface-muted p-1',
-        size === 'sm' ? 'h-[38px]' : 'h-[42px]',
+        'inline-flex items-center',
+        pills ? 'h-11 gap-2' : 'min-h-[44px] rounded-[15px] bg-surface-muted',
         fullWidth && 'w-full',
         className,
       )}
@@ -55,10 +57,12 @@ export function Segmented<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'relative flex h-full flex-1 cursor-pointer select-none items-center justify-center gap-1.5 rounded-[12px] px-3',
+              'relative flex min-h-[44px] cursor-pointer select-none items-center justify-center gap-1.5 px-3',
+              pills ? 'h-11 shrink-0 rounded-full' : 'flex-1 rounded-[15px]',
               size === 'sm' ? 'text-[13px]' : 'text-[14px]',
               'font-medium text-ink-muted transition-colors duration-150 ease-[var(--ease-out)]',
-              'aria-selected:font-semibold aria-selected:text-ink',
+              'aria-selected:font-semibold',
+              pills ? 'bg-surface-muted bg-clip-padding text-ink aria-selected:text-action-fg border-y-[5px] border-transparent' : 'aria-selected:text-ink',
               'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
               'disabled:opacity-45 disabled:cursor-not-allowed',
             )}
@@ -67,7 +71,12 @@ export function Segmented<T extends string>({
               <m.span
                 layoutId={layoutId}
                 transition={reduce ? { duration: 0 } : SPRINGS.gentle}
-                className="absolute inset-0 rounded-[12px] bg-surface shadow-[var(--shadow-segment)]"
+                className={cn(
+                  'absolute',
+                  pills
+                    ? 'inset-0 rounded-full bg-action'
+                    : 'inset-1 rounded-[11px] bg-surface shadow-[var(--shadow-segment)]',
+                )}
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5 truncate">

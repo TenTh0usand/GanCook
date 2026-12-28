@@ -94,6 +94,15 @@ export function formatDeadlineCountdown(
   if (diff < 6 * 3600) {
     return t('deadline.hours', { n: Math.round(diff / 3600) });
   }
+  return formatOrderDeadline(deadlineSec, t, timezone, todayStr);
+}
+
+export function formatOrderDeadline(
+  deadlineSec: number,
+  t: TranslateFn,
+  timezone?: string,
+  todayStr?: string,
+): string {
   const time = formatTimeHHMM(deadlineSec, timezone);
   let dateLabel = '';
   try {

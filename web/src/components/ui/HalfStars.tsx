@@ -88,7 +88,7 @@ export function HalfStarsDisplay({
         ))}
       </span>
       {showNumber && (
-        <span className="font-mono text-xs font-semibold tabular-nums text-ink">
+        <span className="text-[13px] font-semibold tabular-nums text-ink">
           {formatScoreX10(scoreX10)}
         </span>
       )}
@@ -139,26 +139,52 @@ export function HalfStarsPicker({
   const handleStarClick = (starIdx: number, e: React.MouseEvent<HTMLButtonElement>) => {
     if (disabled) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const isLeftHalf = e.clientX - rect.left < rect.width / 2;
+    // Keyboard activation (detail === 0) or non-pointer click always sets the whole star (e.g. 4th star -> 4.0)
+    const hasValidPointerX =
+      e.detail > 0 &&
+      rect.width > 0 &&
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right;
+    const isLeftHalf = hasValidPointerX && e.clientX - rect.left < rect.width / 2;
     const nextX10 = Math.max(10, (starIdx + (isLeftHalf ? 0.5 : 1)) * 10);
     onChange(Math.round(nextX10));
   };
 
+  const handleStarKeyDown = (starIdx: number, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (disabled) return;
+    const current = value ?? (starIdx + 1) * 10;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      onChange(Math.min(50, Math.max(10, current + 5)));
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      onChange(Math.min(50, Math.max(10, current - 5)));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      onChange(10);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      onChange(50);
+    }
+  };
+
   return (
-    <div className={cn('flex items-center gap-2.5', className)}>
+    <div className={cn('flex flex-wrap items-center gap-2', className)}>
       <div
         role="group"
         aria-label={ariaLabel}
-        className="inline-flex min-h-[44px] items-center gap-0.5"
+        className="inline-flex min-h-[44px] items-center gap-0"
       >
         {[0, 1, 2, 3, 4].map((idx) => (
           <button
             key={idx}
             type="button"
+            data-star-index={idx}
             disabled={disabled}
             onClick={(e) => handleStarClick(idx, e)}
+            onKeyDown={(e) => handleStarKeyDown(idx, e)}
             aria-label={`${idx + 1} / 5`}
-            className="inline-flex min-h-[44px] min-w-[36px] cursor-pointer items-center justify-center rounded-md transition-transform duration-150 ease-[var(--ease-out)] not-disabled:active:scale-[0.9] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
+            className="inline-flex size-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] transition-transform duration-150 ease-[var(--ease-out)] not-disabled:active:scale-[0.9] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
           >
             <StarGlyph
               fillRatio={score - idx}
@@ -173,6 +199,7 @@ export function HalfStarsPicker({
         <input
           type="text"
           inputMode="decimal"
+          data-halfstars-input="true"
           disabled={disabled}
           aria-label={ariaLabel}
           placeholder="5.0"
@@ -188,7 +215,7 @@ export function HalfStarsPicker({
               e.currentTarget.blur();
             }
           }}
-          className="h-9 w-16 rounded-lg border border-input-border bg-surface px-2 text-center font-mono text-base sm:text-sm font-semibold tabular-nums text-ink shadow-[var(--shadow-inset)] focus-visible:border-[var(--border-focus)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]"
+          className="h-[44px] min-h-[44px] w-[68px] shrink-0 rounded-[12px] border border-transparent bg-surface-muted px-2.5 text-center text-[16px] sm:text-[15px] font-semibold tabular-nums text-ink focus-visible:border-hairline-strong focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]"
         />
       )}
     </div>

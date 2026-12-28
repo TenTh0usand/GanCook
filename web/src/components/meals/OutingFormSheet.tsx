@@ -160,7 +160,7 @@ export function OutingFormSheet({
             </datalist>
           )}
           {recentVenues.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
               {recentVenues.map((v) => {
                 const selected = venueName.trim() === v;
                 return (
@@ -169,11 +169,11 @@ export function OutingFormSheet({
                     type="button"
                     onClick={() => setVenueName(selected ? '' : v)}
                     className={cn(
-                      'inline-flex min-h-[30px] cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium',
-                      'transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96]',
+                      'inline-flex min-h-[32px] cursor-pointer items-center rounded-full px-3 text-[12px] font-medium',
+                      'transition-[background-color,color,transform] duration-150 active:scale-[0.96]',
                       selected
-                        ? 'border-[var(--role-out-border)] bg-role-out-bg text-role-out font-semibold'
-                        : 'border-hairline bg-surface text-ink-secondary hover:border-hairline-strong hover:text-ink',
+                        ? 'bg-role-out-bg font-semibold text-role-out'
+                        : 'bg-surface-muted text-ink-secondary hover:bg-surface-hover hover:text-ink',
                     )}
                   >
                     {v}
@@ -197,11 +197,11 @@ export function OutingFormSheet({
                   aria-pressed={active}
                   onClick={() => setCategory(active ? '' : cat.key)}
                   className={cn(
-                    'flex min-h-[40px] cursor-pointer select-none items-center justify-center rounded-xl border text-xs font-semibold',
-                    'transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96]',
+                    'flex min-h-[40px] cursor-pointer select-none items-center justify-center rounded-full text-[13px] font-semibold',
+                    'transition-[background-color,color,transform] duration-150 active:scale-[0.96]',
                     active
-                      ? 'border-[var(--role-out-border)] bg-role-out-bg text-role-out'
-                      : 'border-hairline bg-surface text-ink-secondary hover:border-hairline-strong hover:text-ink',
+                      ? 'bg-role-out-bg text-role-out'
+                      : 'bg-surface-muted text-ink-secondary hover:bg-surface-hover hover:text-ink',
                   )}
                 >
                   {t(cat.labelKey)}
@@ -216,7 +216,7 @@ export function OutingFormSheet({
           <div>
             <FieldLabel htmlFor="outing-total">{t('outing.total')}</FieldLabel>
             <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm font-semibold text-ink-muted">
+              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[15px] font-semibold text-ink-muted">
                 ¥
               </span>
               <Input
@@ -226,7 +226,7 @@ export function OutingFormSheet({
                 placeholder="0"
                 value={totalStr}
                 onChange={(e) => setTotalStr(e.target.value)}
-                className="pl-7 font-mono tabular-nums"
+                className="pl-8 tabular-nums"
               />
             </div>
           </div>
@@ -242,15 +242,15 @@ export function OutingFormSheet({
               placeholder="2"
               value={headcountStr}
               onChange={(e) => setHeadcountStr(e.target.value)}
-              className="font-mono tabular-nums"
+              className="tabular-nums"
             />
           </div>
         </div>
 
         {perCapitaPreview && (
-          <div className="flex items-center justify-between rounded-xl border border-[var(--role-out-border)] bg-role-out-bg/70 px-3.5 py-2 text-xs">
+          <div className="flex items-center justify-between rounded-[16px] bg-role-out-bg px-4 py-2.5 text-[13px]">
             <span className="font-medium text-role-out">{t('outing.label')}</span>
-            <span className="font-mono font-bold tabular-nums text-role-out">
+            <span className="font-bold tabular-nums text-role-out">
               {t('outing.per', { n: perCapitaPreview })}
             </span>
           </div>
@@ -260,7 +260,7 @@ export function OutingFormSheet({
         <div>
           <FieldLabel htmlFor="outing-paid">{t('outing.paid')}</FieldLabel>
           <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-sm font-semibold text-ink-muted">
+            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[15px] font-semibold text-ink-muted">
               ¥
             </span>
             <Input
@@ -270,7 +270,7 @@ export function OutingFormSheet({
               placeholder={paidPlaceholder}
               value={paidStr}
               onChange={(e) => setPaidStr(e.target.value)}
-              className="pl-7 font-mono tabular-nums"
+              className="pl-8 tabular-nums"
             />
           </div>
         </div>
@@ -289,11 +289,11 @@ export function OutingFormSheet({
                     aria-pressed={selected}
                     onClick={() => toggleCompanion(member.id)}
                     className={cn(
-                      'inline-flex min-h-[40px] cursor-pointer select-none items-center gap-2 rounded-full border ps-1.5 pe-3 text-xs font-semibold',
-                      'transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.96]',
+                      'inline-flex min-h-[40px] cursor-pointer select-none items-center gap-2 rounded-full ps-1.5 pe-3.5 text-[13px] font-semibold',
+                      'transition-[background-color,color,transform] duration-150 active:scale-[0.96]',
                       selected
-                        ? 'border-[var(--role-out-border)] bg-role-out-bg text-role-out'
-                        : 'border-hairline bg-surface text-ink-secondary hover:border-hairline-strong hover:text-ink',
+                        ? 'bg-role-out-bg text-role-out'
+                        : 'bg-surface-muted text-ink-secondary hover:bg-surface-hover hover:text-ink',
                     )}
                   >
                     <Avatar

@@ -84,6 +84,7 @@ export default function DishesPage() {
               <AppleSearchBar
                 value={query}
                 onChange={setQuery}
+                showCancel={false}
                 placeholder={
                   locale === 'en'
                     ? 'Search dishes, tags, or categories'

@@ -17,7 +17,7 @@ export interface SwitchProps {
 const CHECKED_BG: Record<NonNullable<SwitchProps['tone']>, string> = {
   brand: 'bg-brand-strong',
   cook: 'bg-[var(--tone-success-solid)]',
-  prep: 'bg-[var(--gc-amber-600)]',
+  prep: 'bg-[var(--role-prep-solid)]',
   clean: 'bg-[var(--tone-info-solid)]',
   action: 'bg-action',
 };
@@ -41,24 +41,29 @@ export function Switch({
       disabled={disabled}
       onClick={() => !disabled && onChange(!checked)}
       className={cn(
-        'relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full p-1',
-        'transition-[background-color] duration-150 ease-[var(--ease-out)]',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+        'relative inline-flex min-h-[44px] min-w-[48px] shrink-0 cursor-pointer items-center justify-center rounded-full',
+        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
         'disabled:opacity-45 disabled:cursor-not-allowed',
-        checked ? CHECKED_BG[tone] : 'bg-hairline-strong',
       )}
     >
-      <m.span
-        animate={{ x: checked ? 20 : 0 }}
-        transition={SPRINGS.snappy}
-        className="pointer-events-none block size-5 rounded-full bg-white shadow-sm"
-      />
+      <span
+        className={cn(
+          'relative inline-flex h-7 w-12 items-center rounded-full p-1 transition-[background-color] duration-150 ease-[var(--ease-out)]',
+          checked ? CHECKED_BG[tone] : 'bg-hairline-strong',
+        )}
+      >
+        <m.span
+          animate={{ x: checked ? 20 : 0 }}
+          transition={SPRINGS.snappy}
+          className="pointer-events-none block size-5 rounded-full bg-white shadow-sm"
+        />
+      </span>
     </button>
   );
 
   if (!label && !description) {
     return (
-      <span className={cn('inline-flex min-h-[44px] items-center', className)}>
+      <span className={cn('inline-flex items-center', className)}>
         {control}
       </span>
     );

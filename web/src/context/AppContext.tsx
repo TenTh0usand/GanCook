@@ -6,6 +6,7 @@ import {
   getResolvedDark,
   getStoredAccent,
   getStoredColorScheme,
+  syncThemeColorMeta,
 } from '@/lib/motion';
 import type {
   AccentTheme,
@@ -57,8 +58,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isDark, setIsDark] = useState<boolean>(() => getResolvedDark(getStoredColorScheme()));
   const [accent, setAccentState] = useState<AccentTheme>(getStoredAccent);
 
-  // Keep resolved isDark in sync with OS changes (with anti-smear suppression!)
+  // Keep resolved isDark & theme-color meta in sync on mount and OS changes
   useEffect(() => {
+    syncThemeColorMeta(colorScheme);
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
       if (colorScheme === 'system') {

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CameraIcon,
   CheckIcon,
   RadarIcon,
   StarIcon,
@@ -9,7 +10,6 @@ import {
   Avatar,
   Badge,
   Button,
-  Card,
   HalfStarsDisplay,
   HalfStarsPicker,
   PhotoPickerPair,
@@ -43,6 +43,8 @@ export interface ReviewSectionProps {
   photos: MealPhotoItem[];
   currentUser: UserSummary | null;
   onRefresh: () => Promise<void> | void;
+  /** Incrementing signal from desktop sticky rail to directly open review editor & focus */
+  openEditSignal?: number;
 }
 
 function averageDimsX10(
@@ -70,9 +72,11 @@ export function ReviewSection({
   photos,
   currentUser,
   onRefresh,
+  openEditSignal = 0,
 }: ReviewSectionProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const toast = useToast();
+  const composerRef = React.useRef<HTMLDivElement>(null);
 
   const [editing, setEditing] = useState<boolean>(() => !myReview);
   const [mode, setMode] = useState<ReviewMode>(() =>
@@ -95,6 +99,17 @@ export function ReviewSection({
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null);
+  const [confirmDeletePhotoId, setConfirmDeletePhotoId] = useState<string | null>(null);
+  const [brokenPhotoIds, setBrokenPhotoIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  // Directly open review composer & focus when triggered from desktop right rail
+  useEffect(() => {
+    if (openEditSignal <= 0) return;
+    setEditing(true);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus({ preventScroll: true });
+    });
+  }, [openEditSignal]);
 
   // Keep form synchronized when navigating to a different meal or after initial load
   useEffect(() => {
@@ -198,6 +213,7 @@ export function ReviewSection({
     setDeletingPhotoId(photoId);
     try {
       await api.photos.delete(photoId);
+      setConfirmDeletePhotoId((prev) => (prev === photoId ? null : prev));
       await onRefresh();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : t('err.network');
@@ -234,12 +250,12 @@ export function ReviewSection({
   };
 
   return (
-    <div className="space-y-4">
-      {/* My Review Composer Card */}
-      <Card className="space-y-4">
+    <div className="space-y-6">
+      {/* My Review Composer — Cardless on Paper Canvas */}
+      <section className="space-y-4 border-t border-hairline pt-6">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
               {t('review.title')}
             </h2>
             {myReview && (
@@ -251,8 +267,13 @@ export function ReviewSection({
           {myReview && (
             <Button
               variant="secondary"
-              size="sm"
-              onClick={() => setEditing((v) => !v)}
+              size="md"
+              data-review-edit-btn="true"
+              className="shrink-0 px-4 text-[14px]"
+              onClick={() => {
+                setConfirmDeletePhotoId(null);
+                setEditing((v) => !v);
+              }}
             >
               {editing ? t('common.cancel') : t('review.editMine')}
             </Button>
@@ -260,7 +281,12 @@ export function ReviewSection({
         </div>
 
         {editing && (
-          <div className="space-y-4">
+          <div
+            ref={composerRef}
+            tabIndex={-1}
+            data-review-composer="true"
+            className="space-y-4 outline-none"
+          >
             {/* Mode Switch */}
             <Segmented<ReviewMode>
               value={mode}
@@ -293,74 +319,73 @@ export function ReviewSection({
                   onChange={setSimpleScore}
                   ariaLabel={t('score.overall')}
                 />
-                <p className="text-xs text-ink-muted">{t('score.simpleHint')}</p>
+                <p className="text-[13px] text-ink-muted">{t('score.simpleHint')}</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {/* Interactive Live 6-Axis Radar with Family Avg Dashed Overlay */}
-                <div className="rounded-2xl border border-hairline-soft bg-surface-muted/40 py-3">
+                {/* Borderless Soft Radar Canvas */}
+                <div className="rounded-[22px] bg-surface-muted/55 py-4">
                   <RadarChart
                     values={dims}
                     compareValues={avgDims}
                     size={212}
                   />
                   {avgDims && (
-                    <p className="mt-1 text-center text-[11px] text-ink-muted">
+                    <p className="mt-1 text-center text-[12px] text-ink-muted">
                       {t('score.radarLegend')}
                     </p>
                   )}
                 </div>
 
-                {/* 6 Dimension Half-Star Rows */}
-                <div className="divide-y divide-hairline-soft">
+                {/* 6 Dimension Half-Star Rows — label on top line so 5x44px stars never squeeze on 375px */}
+                <div className="divide-y divide-hairline">
                   {FLAVOR_DIMS.map((d) => {
                     const val = dims[d.key] ?? null;
                     return (
-                      <div
-                        key={d.key}
-                        className="flex items-center justify-between gap-1.5 py-1"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
-                          {t(d.labelKey)}
-                        </span>
+                      <div key={d.key} className="space-y-0.5 py-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-[14px] font-medium text-ink">
+                            {t(d.labelKey)}
+                          </span>
+                          <span className="shrink-0 text-[13px] font-semibold tabular-nums text-ink-secondary">
+                            {val != null ? formatScoreX10(val) : '—'}
+                          </span>
+                        </div>
                         <HalfStarsPicker
                           value={val}
                           onChange={(nextX10) =>
                             setDims((prev) => ({ ...prev, [d.key]: nextX10 }))
                           }
                           showNumericInput={false}
-                          size={20}
+                          size={22}
                           ariaLabel={t(d.labelKey)}
                         />
-                        <span className="w-7 shrink-0 text-right font-mono text-xs font-semibold tabular-nums text-ink-secondary">
-                          {val != null ? formatScoreX10(val) : '—'}
-                        </span>
                       </div>
                     );
                   })}
                 </div>
 
                 {/* Auto / Manual Overall Score */}
-                <div className="rounded-2xl border border-brand-wash-border bg-brand-wash/60 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-brand-wash-fg">
+                <div className="space-y-2 rounded-[18px] bg-brand-wash/60 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-brand-wash-fg">
                       {t('score.overall')}
                     </span>
                     {manualOverall != null && autoOverall != null ? (
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-brand-wash-fg/80">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[12px] text-brand-wash-fg/80">
                           {t('score.overallManual')}
                         </span>
                         <button
                           type="button"
                           onClick={() => setManualOverall(null)}
-                          className="cursor-pointer text-xs font-semibold text-brand-text underline underline-offset-2"
+                          className="-my-2 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-2 text-[12px] font-semibold text-brand-text underline underline-offset-2"
                         >
                           {t('score.useAvg')}
                         </button>
                       </div>
                     ) : (
-                      <span className="text-[11px] text-brand-wash-fg/80">
+                      <span className="text-[12px] text-brand-wash-fg/80">
                         {t('score.overallAuto')}
                       </span>
                     )}
@@ -385,9 +410,9 @@ export function ReviewSection({
             />
 
             {/* Review Photos Picker (up to 6 per user) */}
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-ink-muted">
+                <span className="text-[13px] text-ink-muted">
                   {t('photo.reviewHint', { n: remainingReviewPhotos })}
                 </span>
                 {remainingReviewPhotos > 0 && (
@@ -400,40 +425,99 @@ export function ReviewSection({
               </div>
 
               {myReviewPhotos.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {myReviewPhotos.map((p) => {
-                    const src = uploadUrl(p.thumbPath) ?? uploadUrl(p.path);
-                    return (
-                      <div
-                        key={p.id}
-                        className="relative size-16 overflow-hidden rounded-xl bg-surface-muted"
-                      >
-                        {src && (
-                          <img
-                            src={src}
-                            alt=""
-                            loading="lazy"
-                            className="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-                          />
-                        )}
-                        <button
-                          type="button"
-                          disabled={deletingPhotoId === p.id}
-                          aria-label={t('common.delete')}
-                          onClick={() => void handleRemoveReviewPhoto(p.id)}
-                          className="absolute right-1 top-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-hero-dark/75 text-white hover:bg-danger-solid"
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-3.5 pt-1">
+                    {myReviewPhotos.map((p) => {
+                      const src = uploadUrl(p.thumbPath) ?? uploadUrl(p.path);
+                      const broken = brokenPhotoIds.has(p.id);
+                      const pendingConfirm = confirmDeletePhotoId === p.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className={cn(
+                            'relative size-[76px] rounded-[16px] bg-surface-muted transition-shadow',
+                            pendingConfirm && 'ring-2 ring-danger-solid',
+                          )}
                         >
-                          <XIcon size={12} />
-                        </button>
+                          <div className="size-full overflow-hidden rounded-[16px]">
+                            {src && !broken ? (
+                              <img
+                                src={src}
+                                alt=""
+                                loading="lazy"
+                                onError={() =>
+                                  setBrokenPhotoIds((prev) => new Set(prev).add(p.id))
+                                }
+                                className="size-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex size-full items-center justify-center text-ink-muted/75">
+                                <CameraIcon size={18} />
+                              </div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            data-review-photo-remove={p.id}
+                            disabled={deletingPhotoId === p.id}
+                            aria-label={t('common.delete')}
+                            aria-expanded={pendingConfirm}
+                            onClick={() =>
+                              setConfirmDeletePhotoId((prev) =>
+                                prev === p.id ? null : p.id,
+                              )
+                            }
+                            className="group/rm absolute -right-2 -top-2 inline-flex size-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
+                          >
+                            <span className="inline-flex size-6 items-center justify-center rounded-full bg-hero-dark/85 text-white shadow-sm ring-1 ring-white/25 transition-colors group-hover/rm:bg-danger-solid">
+                              <XIcon size={12} strokeWidth={2.5} />
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {confirmDeletePhotoId && (
+                    <div
+                      data-review-photo-confirm-bar={confirmDeletePhotoId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[var(--tone-danger-border)] bg-danger-bg/65 px-3.5 py-2"
+                    >
+                      <span className="text-[13px] font-medium text-danger">
+                        {locale === 'en'
+                          ? 'Remove this review photo?'
+                          : '确定移除这张附带照片？'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          size="md"
+                          data-review-photo-cancel="true"
+                          disabled={Boolean(deletingPhotoId)}
+                          className="px-3.5 text-[13px]"
+                          onClick={() => setConfirmDeletePhotoId(null)}
+                        >
+                          {t('common.cancel')}
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="md"
+                          data-review-photo-confirm={confirmDeletePhotoId}
+                          loading={deletingPhotoId === confirmDeletePhotoId}
+                          className="px-3.5 text-[13px]"
+                          onClick={() => void handleRemoveReviewPhoto(confirmDeletePhotoId)}
+                        >
+                          {t('common.delete')}
+                        </Button>
                       </div>
-                    );
-                  })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             <Button
-              variant="brand"
+              variant="primary"
               size="md"
               fullWidth
               loading={submitting}
@@ -443,21 +527,22 @@ export function ReviewSection({
             </Button>
           </div>
         )}
-      </Card>
+      </section>
 
-      {/* Family Average & All Reviews Card */}
+      {/* Family Average & All Reviews — Cardless Section */}
       {reviews.length > 0 && (
-        <Card className="space-y-4">
-          {/* Family Avg Header */}
+        <section className="space-y-5 border-t border-hairline pt-6">
           {computedFamilyAvg != null && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <HalfStarsDisplay scoreX10={computedFamilyAvg} size={17} />
-                <span className="text-xs font-medium text-ink-secondary tabular-nums">
-                  {t('score.familyAvg', {
-                    n: formatScoreX10(computedFamilyAvg),
-                    k: reviews.length,
-                  })}
+                <span className="text-[13px] font-medium tabular-nums text-ink-muted">
+                  {locale === 'en'
+                    ? `Family avg ${formatScoreX10(computedFamilyAvg)} · ${reviews.length} ${reviews.length === 1 ? 'person' : 'people'}`
+                    : t('score.familyAvg', {
+                        n: formatScoreX10(computedFamilyAvg),
+                        k: reviews.length,
+                      })}
                 </span>
               </div>
               {sciReviewsCount > 0 && (
@@ -468,27 +553,25 @@ export function ReviewSection({
             </div>
           )}
 
-          {/* Family Average Radar when scientific scores exist */}
           {avgDims && sciReviewsCount > 0 && (
-            <div className="rounded-2xl border border-hairline-soft bg-surface-muted/40 py-2.5">
+            <div className="rounded-[22px] bg-surface-muted/55 py-3.5">
               <RadarChart values={avgDims} size={198} />
             </div>
           )}
 
-          {/* Member Reviews List */}
-          <div className="divide-y divide-hairline-soft">
+          <div className="divide-y divide-hairline">
             {reviews.map((rev) => {
               const userPhotos = reviewPhotosByUser.get(rev.userId) ?? [];
               return (
-                <div key={rev.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
+                <div key={rev.id} className="space-y-2.5 py-4 first:pt-0 last:pb-0">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <Avatar
                         name={rev.userName}
                         avatarPath={rev.userAvatarPath}
                         size="sm"
                       />
-                      <span className="truncate text-sm font-semibold text-ink">
+                      <span className="truncate text-[15px] font-semibold text-ink">
                         {rev.userName}
                       </span>
                       {rev.mode === 'sci' && (
@@ -501,7 +584,7 @@ export function ReviewSection({
                   </div>
 
                   {rev.comment && (
-                    <p className="text-sm leading-relaxed text-ink-body">
+                    <p className="text-[15px] leading-[1.6] text-ink-body">
                       {rev.comment}
                     </p>
                   )}
@@ -514,10 +597,10 @@ export function ReviewSection({
                         return (
                           <span
                             key={d.key}
-                            className="inline-flex items-center gap-1 rounded-md bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-ink-secondary"
+                            className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-1 text-[12px] text-ink-muted"
                           >
                             <span>{t(d.labelKey)}</span>
-                            <span className="font-mono font-semibold tabular-nums text-ink">
+                            <span className="font-semibold tabular-nums text-ink">
                               {formatScoreX10(v)}
                             </span>
                           </span>
@@ -527,24 +610,32 @@ export function ReviewSection({
                   )}
 
                   {userPhotos.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    <div className="flex flex-wrap gap-2 pt-0.5">
                       {userPhotos.map((p) => {
                         const src = uploadUrl(p.thumbPath) ?? uploadUrl(p.path);
+                        const broken = brokenPhotoIds.has(p.id);
                         return (
                           <a
                             key={p.id}
                             href={uploadUrl(p.path) ?? '#'}
                             target="_blank"
                             rel="noreferrer"
-                            className="block size-14 overflow-hidden rounded-lg bg-surface-muted"
+                            className="block size-16 overflow-hidden rounded-[12px] bg-surface-muted"
                           >
-                            {src && (
+                            {src && !broken ? (
                               <img
                                 src={src}
                                 alt=""
                                 loading="lazy"
-                                className="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+                                onError={() =>
+                                  setBrokenPhotoIds((prev) => new Set(prev).add(p.id))
+                                }
+                                className="size-full object-cover"
                               />
+                            ) : (
+                              <span className="flex size-full items-center justify-center text-ink-muted/75">
+                                <CameraIcon size={18} />
+                              </span>
                             )}
                           </a>
                         );
@@ -555,7 +646,7 @@ export function ReviewSection({
               );
             })}
           </div>
-        </Card>
+        </section>
       )}
     </div>
   );

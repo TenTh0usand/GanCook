@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/AppShell';
 import { PlusIcon, Trash2Icon } from '@/components/icons';
-import { GroceryBagArt } from '@/components/illustrations/KitchenArt';
+import { GroceryBagArt, TomatoArt } from '@/components/illustrations/KitchenArt';
 import { PrepFormSheet } from '@/components/prep/PrepFormSheet';
 import {
   Avatar,
@@ -175,7 +175,7 @@ export default function PrepPage() {
   };
 
   return (
-    <div>
+    <div className="lg:max-w-[780px]">
       {/* Hidden native date picker triggered by "12月 ⌄" subtitle */}
       <input
         ref={dateInputRef}
@@ -239,14 +239,14 @@ export default function PrepPage() {
               onClick={() => setSafeDate(d.ymd)}
               className={cn(
                 'flex w-[44px] cursor-pointer flex-col items-center gap-[7px] py-1 transition-opacity',
-                'disabled:cursor-default disabled:opacity-35',
+                'disabled:cursor-default disabled:opacity-60',
               )}
             >
               <span className="text-[13px] text-ink-muted">{d.weekday}</span>
               <strong
                 className={cn(
                   'grid size-[36px] place-items-center rounded-full text-[16px] font-semibold transition-colors',
-                  active ? 'bg-action text-action-fg' : 'text-ink hover:bg-surface-muted',
+                  active ? 'bg-action text-action-fg' : 'border border-hairline text-ink hover:bg-surface-muted',
                 )}
               >
                 {d.dayNum}
@@ -274,9 +274,9 @@ export default function PrepPage() {
       ) : (
         <>
           {/* Dominant Daily Spend Surface (51px integer + 33px muted fraction, right weekly total) */}
-          <section className="mt-7 flex items-start justify-between gap-4 rounded-[22px] bg-surface-muted p-6">
+          <section className="gc-receipt mt-5 flex flex-wrap items-start justify-between gap-3 rounded-t-[20px] bg-[var(--receipt)] px-5 pt-5 pb-7">
             <div>
-              <span className="block text-[14px] text-ink-muted">
+              <span className="block text-[14px] text-[var(--receipt-muted)]">
                 {selectedDate === effectiveToday
                   ? locale === 'en'
                     ? 'Today'
@@ -288,14 +288,17 @@ export default function PrepPage() {
               <div className="mt-1.5 flex items-baseline leading-[1.1] tracking-[-0.04em]">
                 <span className="mr-1 text-[32px] font-semibold text-ink">¥</span>
                 <span className="text-[51px] font-bold text-ink">{dayParts.whole}</span>
-                <span className="text-[33px] font-semibold tracking-[-0.03em] text-ink-muted">
+                <span className="text-[33px] font-semibold tracking-[-0.03em] text-[var(--receipt-frac)]">
                   .{dayParts.frac}
                 </span>
               </div>
             </div>
 
-            <div className="text-right">
-              <span className="block text-[14px] text-ink-muted">
+            {dayParts.whole.length <= 3 && weekParts.full.length <= 7 && (
+              <TomatoArt className="mt-5 hidden w-[clamp(50px,16vw,80px)] rotate-[11deg] self-end min-[374px]:block" />
+            )}
+            <div className="ml-auto text-right">
+              <span className="block text-[14px] text-[var(--receipt-muted)]">
                 {locale === 'en' ? 'This week' : '本周累计'}
               </span>
               <strong className="mt-2 block text-[19px] font-semibold text-ink">
@@ -417,17 +420,19 @@ export default function PrepPage() {
                             return (
                               <li
                                 key={it.id ?? `${log.id}-${itemIdx}`}
-                                className="flex min-h-[53px] items-center gap-3 py-2"
+                                className="flex min-h-[52px] items-baseline justify-between gap-4 py-2"
                               >
-                                <span className="truncate text-[16px] font-medium text-ink">
-                                  {it.name}
-                                </span>
-                                {it.qty && (
-                                  <span className="shrink-0 text-[13px] text-ink-muted">
-                                    {it.qty}
+                                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                                  <span className="text-[16px] font-medium wrap-anywhere text-ink">
+                                    {it.name}
                                   </span>
-                                )}
-                                <span className="ml-auto shrink-0">
+                                  {it.qty && (
+                                    <span className="text-[13px] wrap-anywhere text-ink-muted">
+                                      {it.qty}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 text-right tabular-nums">
                                   {priceParts ? (
                                     <span className="text-[17px] font-semibold text-ink">
                                       ¥ {priceParts.full}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ChevronRightIcon,
@@ -35,6 +35,8 @@ const WEEK_KEYS = [
   'week.sat',
 ] as const;
 
+const WEEK_EN_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
 function parseDayAndWeek(
   ymd: string,
   locale: 'zh' | 'en',
@@ -43,10 +45,11 @@ function parseDayAndWeek(
   const [y, m, d] = ymd.split('-').map(Number);
   if (!y || !m || !d) return { day: '', week: '' };
   const dt = new Date(Date.UTC(y, m - 1, d));
-  const w = t(WEEK_KEYS[dt.getUTCDay()]);
+  const dow = dt.getUTCDay();
+  const w = t(WEEK_KEYS[dow]);
   return {
     day: String(d),
-    week: locale === 'en' ? w : `周${w}`,
+    week: locale === 'en' ? WEEK_EN_SHORT[dow] : `周${w}`,
   };
 }
 
@@ -66,11 +69,13 @@ function MealLineSymbol({ meal }: { meal: MealListItem }) {
  */
 export function MealCard({
   meal,
+  today,
   timezone,
   className,
   showDate = true,
 }: MealCardProps) {
   const { locale, t } = useI18n();
+  const [imgFailed, setImgFailed] = useState(false);
   const meta = MEAL_TYPE_MAP[meal.mealType];
   const isOut = meal.kind === 'out';
   const coverSrc = uploadUrl(meal.coverThumbPath);
@@ -109,25 +114,26 @@ export function MealCard({
       {/* Fixed 38px Date Column — keeps dates and meal titles aligned on two crisp vertical lines */}
       <span
         aria-hidden={!showDate}
-        className="grid w-[38px] shrink-0 text-center leading-[1.2]"
+        className={cn('grid w-[38px] shrink-0 text-center leading-[1.2]', meal.date === today && 'text-brand-text')}
       >
         {showDate && (
           <>
-            <span className="text-[20px] font-semibold tracking-[-0.02em] text-ink">
+            <span className="text-[21px] font-semibold tracking-[-0.02em]">
               {day}
             </span>
-            <span className="mt-[3px] text-[12px] text-ink-muted">{week}</span>
+            <span className={cn('mt-[3px] text-[12px]', meal.date !== today && 'text-ink-muted')}>{week}</span>
           </>
         )}
       </span>
 
       {/* 56x56 Thumbnail or Monochrome Line Icon (Zero Emoji!) */}
       <span className="size-[56px] shrink-0 overflow-hidden rounded-[14px] bg-surface-muted">
-        {coverSrc ? (
+        {coverSrc && !imgFailed ? (
           <img
             src={coverSrc}
             alt={displayTitle}
             loading="lazy"
+            onError={() => setImgFailed(true)}
             className="size-full object-cover"
           />
         ) : (

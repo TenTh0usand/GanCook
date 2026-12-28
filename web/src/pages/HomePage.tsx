@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PageHeader } from '@/components/AppShell';
 import {
   ChevronRightIcon,
   MoonIcon,
@@ -9,7 +8,7 @@ import {
   StoreIcon,
   SunIcon,
 } from '@/components/icons';
-import { RiceBowlArt, SteamBowlIcon } from '@/components/illustrations/KitchenArt';
+import { BowlMark, RiceBowlArt, SteamBowlIcon } from '@/components/illustrations/KitchenArt';
 import { CreateMealSheet } from '@/components/meals/CreateMealSheet';
 import { Button, Skeleton } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
@@ -18,6 +17,7 @@ import { api } from '@/lib/api';
 import {
   cn,
   formatDateLabel,
+  formatOrderDeadline,
   formatTimeHHMM,
   uploadUrl,
 } from '@/lib/format';
@@ -34,6 +34,8 @@ const WEEK_KEYS = [
   'week.sat',
 ] as const;
 
+const WEEK_EN_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
 function formatTodayHeaderDate(
   ymd: string,
   locale: 'zh' | 'en',
@@ -42,11 +44,12 @@ function formatTodayHeaderDate(
   const [y, m, d] = ymd.split('-').map(Number);
   if (!y || !m || !d) return ymd;
   const dt = new Date(Date.UTC(y, m - 1, d));
-  const wLabel = t(WEEK_KEYS[dt.getUTCDay()]);
+  const dow = dt.getUTCDay();
   if (locale === 'en') {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return `${months[m - 1]} ${d} · ${wLabel}`;
+    return `${months[m - 1]} ${d} · ${WEEK_EN_SHORT[dow]}`;
   }
+  const wLabel = t(WEEK_KEYS[dow]);
   return `${m}月${d}日 · 周${wLabel}`;
 }
 
@@ -93,6 +96,8 @@ export default function HomePage() {
   const [recentMeals, setRecentMeals] = useState<MealListItem[]>([]);
   const [serverToday, setServerToday] = useState<string>(today);
   const [featuredDetail, setFeaturedDetail] = useState<MealDetail | null>(null);
+  const [brokenCover, setBrokenCover] = useState<string | null>(null);
+  const [brokenThumbs, setBrokenThumbs] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -178,62 +183,32 @@ export default function HomePage() {
   }, [featuredMeal, featuredDetail]);
 
   const orderedDishes = featuredDetail?.orders ?? [];
-  const hasTodaySecondary = secondaryMeals.some((m) => m.date === effectiveToday);
+  const onlyToday = secondaryMeals.every((m) => m.date === effectiveToday);
 
-  const heroStatusLabel = featuredMeal
-    ? featuredMeal.status === 'ordering'
-      ? t('status.ordering')
-      : featuredMeal.status === 'cooking'
-        ? t('status.cooking')
-        : featuredMeal.status === 'done'
-          ? t('status.done')
-          : t('status.cancelled')
-    : null;
+  const showPhoto = heroCoverUrl !== null && heroCoverUrl !== brokenCover;
+  const mealDate = featuredMeal && formatDateLabel(featuredMeal.date, effectiveToday, t);
+  const isOrdering = featuredMeal?.kind === 'home' && featuredMeal.status === 'ordering';
 
   const heroActionHref = featuredMeal
-    ? featuredMeal.status === 'ordering' && featuredMeal.kind === 'home'
-      ? `/meals/${featuredMeal.id}/order`
-      : `/meals/${featuredMeal.id}`
+    ? `/meals/${featuredMeal.id}${isOrdering ? '/order' : ''}`
     : null;
 
-  const heroActionLabel = featuredMeal
-    ? featuredMeal.status === 'ordering' && featuredMeal.kind === 'home'
-      ? locale === 'en'
-        ? 'Order'
-        : '去点菜'
-      : locale === 'en'
-        ? 'Details'
-        : '看饭局'
-    : null;
+  const heroActionLabel = isOrdering
+    ? locale === 'en' ? 'Order' : '去点菜'
+    : locale === 'en' ? 'Details' : '看饭局';
 
   const diningHHMM = featuredMeal
     ? formatTimeHHMM(featuredMeal.diningTime, timezone)
     : '';
-  const deadlineHHMM = featuredMeal
-    ? formatTimeHHMM(featuredMeal.orderDeadline, timezone)
-    : '';
+  const deadline = featuredMeal && isOrdering
+    ? formatOrderDeadline(featuredMeal.orderDeadline, t, timezone, effectiveToday)
+    : null;
 
   return (
     <div className="pb-2">
-      {/* Screen Header: 今天 12月28日 · 周一  [+] */}
-      <PageHeader
-        title={locale === 'en' ? 'Today' : '今天'}
-        subtitle={dateDisplay}
-        right={
-          <button
-            type="button"
-            aria-label={t('home.openMeal')}
-            onClick={() => setCreateOpen(true)}
-            className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 ease-[var(--ease-out)] hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
-          >
-            <PlusIcon size={22} strokeWidth={2} />
-          </button>
-        }
-      />
-
       {loading ? (
         <div className="space-y-6">
-          <Skeleton className="h-[268px] w-full rounded-[26px]" />
+          <Skeleton className="h-[374px] w-full rounded-[32px]" />
           <div className="space-y-3">
             <Skeleton className="h-6 w-28 rounded-lg" />
             <div className="grid grid-cols-3 gap-3">
@@ -254,8 +229,8 @@ export default function HomePage() {
         </div>
       ) : !featuredMeal ? (
         /* Completely empty state — warm wheat card with RiceBowlArt & single primary CTA */
-        <section className="relative overflow-hidden rounded-[26px] bg-[var(--hero-art-bg)] px-[21px] py-[25px] text-[var(--hero-art-ink)]">
-          <RiceBowlArt className="absolute right-[5px] bottom-[22px] w-[196px]" />
+        <section className="relative flex flex-wrap-reverse items-center justify-between gap-3 overflow-hidden rounded-[26px] bg-[var(--hero-art-bg)] px-[21px] py-[25px] text-[var(--hero-art-ink)]">
+          <RiceBowlArt className="order-last mx-auto w-[min(55%,220px)]" />
           <div className="relative z-10 max-w-[190px]">
             <h2 className="text-[26px] font-bold leading-[1.25] tracking-[-0.03em]">
               {locale === 'en' ? 'No meals yet' : '今天还没开饭'}
@@ -277,126 +252,121 @@ export default function HomePage() {
         </section>
       ) : (
         <>
-          {/* Focal Meal Hero: Rich Full-Bleed Photo (01/04) vs. Warm Wheat + RiceBowlArt (03) */}
-          {heroCoverUrl ? (
-            <section className="relative flex h-[275px] items-end justify-between overflow-hidden rounded-[26px] p-5 text-white lg:h-[320px] lg:p-7">
-              <img
-                src={heroCoverUrl}
-                alt={mealDisplayTitle(featuredMeal, t)}
-                className="absolute inset-0 size-full object-cover object-[50%_58%]"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    'linear-gradient(0deg, rgba(20, 10, 3, 0.84), transparent 54%)',
-                }}
-              />
+          <section
+            className={cn(
+              'relative isolate -mx-[20px] -mt-[calc(6px+var(--safe-t))] flex min-h-[calc(374px+var(--safe-t))] flex-col justify-between overflow-hidden rounded-b-[32px] px-5 pt-[calc(14px+var(--safe-t))] pb-7 min-[501px]:mx-0 min-[501px]:mt-0 min-[501px]:rounded-t-[32px] lg:min-h-[396px] lg:px-9 lg:pt-7 lg:pb-9',
+              showPhoto
+                ? 'bg-[#21170e] text-white text-shadow-sm'
+                : 'bg-linear-to-br from-[var(--hero-art-bg)] to-[var(--hero-art-end)] text-[var(--hero-art-ink)]',
+            )}
+          >
+            {showPhoto ? (
+              <>
+                <img
+                  src={heroCoverUrl}
+                  alt=""
+                  fetchPriority="high"
+                  onError={() => setBrokenCover(heroCoverUrl)}
+                  className="absolute inset-0 -z-20 size-full object-cover object-[50%_56%]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 -z-10"
+                  style={{ background: 'linear-gradient(180deg, rgba(16,9,2,0.72) 0%, rgba(16,9,2,0.34) 24%, transparent 42%, transparent 48%, rgba(16,9,2,0.78) 70%, rgba(14,8,4,0.95) 99%), radial-gradient(ellipse at left bottom, rgba(16,9,1,0.58), transparent 65%)' }}
+                />
+              </>
+            ) : (
+              <RiceBowlArt className="absolute top-[calc(54px+var(--safe-t))] right-3 -z-10 w-[min(54%,218px)] lg:top-6 lg:right-[14%] lg:w-[320px]" />
+            )}
 
-              {/* Top-left frosted status indicator */}
-              {heroStatusLabel && (
-                <span className="absolute left-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#1b140f]/60 px-[11px] py-[6px] text-[13px] font-medium text-white backdrop-blur-[14px]">
-                  <i
-                    aria-hidden="true"
+            <div className="flex items-center gap-2">
+              <BowlMark size={29} className="lg:hidden" />
+              <span className="text-[15px] font-semibold tracking-[-0.01em]">{dateDisplay}</span>
+              <button
+                type="button"
+                aria-label={t('home.openMeal')}
+                onClick={() => setCreateOpen(true)}
+                className={cn(
+                  'ml-auto grid size-11 cursor-pointer place-items-center rounded-full border transition-[transform,background-color] duration-150 active:scale-95',
+                  showPhoto
+                    ? 'border-white/35 bg-black/42 backdrop-blur-md shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] hover:bg-black/55'
+                    : 'border-white/60 bg-white/60 hover:bg-white/80 dark:border-white/18 dark:bg-white/12 dark:hover:bg-white/20',
+                )}
+              >
+                <PlusIcon size={22} strokeWidth={2} />
+              </button>
+            </div>
+
+            <div className="mt-32 flex flex-wrap items-end justify-between gap-x-3 gap-y-4">
+              <Link to={`/meals/${featuredMeal.id}`} className="min-w-0 flex-[1_1_160px]">
+                <h1 className="flex items-center gap-1.5 text-[14px] font-semibold">
+                  <span
                     className={cn(
-                      'inline-block size-[7px] rounded-full',
-                      featuredMeal.status === 'ordering'
-                        ? 'bg-[#ffb144]'
-                        : featuredMeal.status === 'cooking'
-                          ? 'bg-[#4cd495]'
-                          : 'bg-white/75',
+                      'size-2 shrink-0 rounded-full',
+                      showPhoto
+                        ? 'bg-[#ff9145] shadow-[0_0_0_3px_rgba(232,109,47,0.32)]'
+                        : 'bg-[var(--hero-art-dot)]',
                     )}
                   />
-                  {heroStatusLabel}
-                </span>
-              )}
-
-              {/* Bottom left: Meal title + dining & deadline time */}
-              <Link
-                to={`/meals/${featuredMeal.id}`}
-                className="relative z-10 min-w-0 pr-3 focus-visible:outline-2 focus-visible:outline-white"
-              >
-                <h2 className="truncate text-[27px] font-bold leading-[1.2] tracking-[-0.03em] text-white">
-                  {mealDisplayTitle(featuredMeal, t)}
-                </h2>
-                <p className="mt-1.5 text-[14px] font-medium leading-[1.4] text-white/90">
-                  {featuredMeal.date !== effectiveToday && (
-                    <span>
-                      {formatDateLabel(featuredMeal.date, effectiveToday, t)}{' '}
-                    </span>
-                  )}
-                  {locale === 'en'
-                    ? `${diningHHMM} serve · ${deadlineHHMM} close`
-                    : `${diningHHMM} 开饭 · ${deadlineHHMM} 截止`}
+                  {isOrdering && featuredMeal.date !== effectiveToday && <span className="shrink-0">{mealDate}</span>}
+                  <span className="truncate">{mealDisplayTitle(featuredMeal, t)}</span>
+                  <span className="shrink-0">{t(`status.${featuredMeal.status}`)}</span>
+                </h1>
+                <div className="my-1 flex flex-wrap items-baseline gap-x-2">
+                  <time
+                    className="text-[clamp(46px,16.5vw,74px)] font-normal leading-[1.04] tracking-[-0.055em]"
+                    style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+                  >
+                    {diningHHMM}
+                  </time>
+                  <span className="text-[15px] font-semibold">
+                    {locale === 'en' ? 'Serve' : '开饭'}
+                  </span>
+                </div>
+                <p className="text-[14px] font-medium opacity-92">
+                  {deadline ?? mealDate}
                 </p>
               </Link>
-
-              {/* Single Primary Action — inverted crisp white pill over dark scrim */}
-              {heroActionHref && heroActionLabel && (
+              {heroActionHref && (
                 <Link
                   to={heroActionHref}
-                  className="relative z-10 inline-flex min-h-[43px] shrink-0 items-center gap-1.5 rounded-full bg-white px-4 text-[15px] font-semibold text-[#191917] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  <span>{heroActionLabel}</span>
-                  <ArrowRightGlyph />
-                </Link>
-              )}
-            </section>
-          ) : (
-            <section className="relative h-[263px] overflow-hidden rounded-[26px] bg-[var(--hero-art-bg)] px-[21px] py-[25px] text-[var(--hero-art-ink)]">
-              <RiceBowlArt className="absolute right-[5px] bottom-[30px] w-[201px]" />
-
-              {heroStatusLabel && (
-                <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--hero-art-flag)]">
-                  <i
-                    aria-hidden="true"
-                    className="inline-block size-[7px] rounded-full bg-[var(--hero-art-dot)]"
-                  />
-                  {heroStatusLabel}
-                </span>
-              )}
-
-              <Link
-                to={`/meals/${featuredMeal.id}`}
-                className="relative z-10 mt-5 block max-w-[180px]"
-              >
-                <h2 className="truncate text-[27px] font-bold leading-[1.22] tracking-[-0.03em]">
-                  {mealDisplayTitle(featuredMeal, t)}
-                </h2>
-                <p className="mt-1.5 text-[14px] leading-[1.75] opacity-85">
-                  {locale === 'en' ? (
-                    <>
-                      {diningHHMM} serve
-                      <br />
-                      {deadlineHHMM} close
-                    </>
-                  ) : (
-                    <>
-                      {diningHHMM} 开饭
-                      <br />
-                      {deadlineHHMM} 截止
-                    </>
+                  className={cn(
+                    'inline-flex min-h-[49px] shrink-0 items-center gap-2.5 rounded-full pr-1.5 pl-[18px] text-[16px] font-semibold transition-transform duration-150 active:scale-[0.97]',
+                    showPhoto
+                      ? 'bg-[#fffefa] text-[#221d16] text-shadow-none hover:bg-white'
+                      : 'bg-[var(--hero-art-btn-bg)] text-[var(--hero-art-btn-fg)]',
                   )}
-                </p>
-              </Link>
-
-              {heroActionHref && heroActionLabel && (
-                <Link
-                  to={heroActionHref}
-                  className="relative z-10 mt-[22px] inline-flex min-h-[43px] items-center gap-1.5 rounded-full bg-[var(--hero-art-btn-bg)] px-4 text-[15px] font-semibold text-[var(--hero-art-btn-fg)] transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
                 >
-                  <span>{heroActionLabel}</span>
-                  <ArrowRightGlyph />
+                  {heroActionLabel}
+                  <span
+                    className={cn(
+                      'grid size-9 place-items-center rounded-full',
+                      showPhoto
+                        ? 'bg-[var(--gc-orange-light)] text-white'
+                        : 'bg-brand text-brand-fg',
+                    )}
+                  >
+                    <ArrowRightGlyph />
+                  </span>
                 </Link>
               )}
-            </section>
-          )}
+            </div>
+          </section>
 
+          <div
+            className={cn(
+              'lg:mt-8 lg:grid lg:items-start lg:gap-12',
+              orderedDishes.length > 0 && secondaryMeals.length > 0
+                ? 'lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]'
+                : orderedDishes.length === 0 && secondaryMeals.length > 0
+                  ? 'lg:grid-cols-2'
+                  : undefined,
+            )}
+          >
           {/* Ordered Dishes 3-Column Photo Strip (shots/01.png & 04.png when dishes exist) */}
           {orderedDishes.length > 0 && (
-            <section className="mt-[26px]">
-              <div className="mb-[14px] flex min-h-[29px] items-baseline justify-between gap-2">
+            <section className="mt-[26px] lg:mt-0">
+              <div className="mb-[10px] flex min-h-[36px] items-center justify-between gap-2">
                 <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
                   {locale === 'en' ? 'Ordered' : '已点的菜'}
                   <span className="ml-1.5 text-[16px] font-medium text-ink-muted">
@@ -405,14 +375,15 @@ export default function HomePage() {
                 </h2>
                 <Link
                   to={`/meals/${featuredMeal.id}`}
-                  className="inline-flex items-center gap-0.5 text-[14px] text-ink-muted transition-colors hover:text-ink"
+                  data-home-link="meal-details"
+                  className="-my-1.5 -mr-[8px] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-0.5 rounded-[10px] px-2 text-[14px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
                 >
                   <span>{locale === 'en' ? 'Meal details' : '饭局详情'}</span>
                   <ChevronRightIcon size={15} strokeWidth={2} />
                 </Link>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 lg:grid-cols-6 lg:gap-4">
+              <div className="grid grid-cols-3 gap-3 lg:gap-4">
                 {orderedDishes.slice(0, 6).map((item, idx) => {
                   const imgSrc = uploadUrl(item.dishImagePath);
                   return (
@@ -424,12 +395,15 @@ export default function HomePage() {
                         idx >= 3 && 'hidden lg:flex',
                       )}
                     >
-                      <div className="relative h-[99px] w-full overflow-hidden rounded-[16px] bg-surface-muted lg:aspect-[1.25] lg:h-auto">
-                        {imgSrc ? (
+                      <div className="relative h-[102px] w-full overflow-hidden rounded-[16px] bg-surface-muted lg:aspect-[4/3] lg:h-auto">
+                        {imgSrc && !brokenThumbs.has(imgSrc) ? (
                           <img
                             src={imgSrc}
                             alt={item.dishName}
                             loading="lazy"
+                            onError={() =>
+                              setBrokenThumbs((prev) => new Set(prev).add(imgSrc))
+                            }
                             className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out)] group-hover:scale-[1.03]"
                           />
                         ) : (
@@ -450,14 +424,14 @@ export default function HomePage() {
 
           {/* Earlier / Today's Other Meals — Cardless Flat Rows (shots/01.png & 03.png) */}
           {secondaryMeals.length > 0 && (
-            <section className="mt-[28px]">
-              <div className="mb-2 flex min-h-[29px] items-baseline justify-between gap-2">
+            <section className="mt-[28px] lg:mt-0">
+              <div className="mb-1 flex min-h-[36px] items-center justify-between gap-2">
                 <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
                   {orderedDishes.length > 0
                     ? locale === 'en'
                       ? 'Earlier meals'
                       : '更早的饭局'
-                    : hasTodaySecondary
+                    : onlyToday
                       ? locale === 'en'
                         ? "Today's meals"
                         : '今天的饭局'
@@ -467,7 +441,8 @@ export default function HomePage() {
                 </h2>
                 <Link
                   to="/meals"
-                  className="inline-flex items-center gap-0.5 text-[14px] text-ink-muted transition-colors hover:text-ink"
+                  data-home-link="all-meals"
+                  className="-my-1.5 -mr-[8px] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-0.5 rounded-[10px] px-2 text-[14px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
                 >
                   <span>{locale === 'en' ? 'All' : '全部'}</span>
                   <ChevronRightIcon size={15} strokeWidth={2} />
@@ -503,12 +478,15 @@ export default function HomePage() {
                       to={`/meals/${meal.id}`}
                       className="flex min-h-[79px] w-full items-center gap-[13px] py-2 transition-opacity duration-150 active:opacity-70"
                     >
-                      {thumb ? (
+                      {thumb && !brokenThumbs.has(thumb) ? (
                         <img
                           src={thumb}
                           alt={mealDisplayTitle(meal, t)}
                           loading="lazy"
-                          className="size-[60px] shrink-0 rounded-[15px] object-cover"
+                          onError={() =>
+                            setBrokenThumbs((prev) => new Set(prev).add(thumb))
+                          }
+                          className="h-[60px] w-[66px] shrink-0 rounded-[15px] object-cover"
                         />
                       ) : (
                         <span className="flex size-[60px] shrink-0 items-center justify-center rounded-[15px] bg-[#fff1d7] text-[#984409] dark:bg-[#2b2216] dark:text-[#f5be62]">
@@ -549,7 +527,7 @@ export default function HomePage() {
 
           {/* Kitchen Activity / Prep Row (shown cleanly when sparse/no-orders, matching shots/03.png) */}
           {orderedDishes.length === 0 && (
-            <section className="mt-[28px]">
+            <section className="mt-[28px] lg:mt-0">
               <div className="mb-2 flex min-h-[29px] items-baseline justify-between">
                 <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
                   {locale === 'en' ? 'Kitchen' : '厨房动态'}
@@ -586,6 +564,7 @@ export default function HomePage() {
               </Link>
             </section>
           )}
+          </div>
         </>
       )}
 

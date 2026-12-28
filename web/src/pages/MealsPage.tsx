@@ -178,7 +178,7 @@ export default function MealsPage() {
   const monthLabel = formatMonthLabel(dateFilter || effectiveToday, locale);
 
   return (
-    <div>
+    <div className="lg:max-w-[780px]">
       {/* Header: 饭局 12月 ⌄   [+] */}
       <PageHeader
         title={t('meals.title')}
@@ -257,6 +257,8 @@ export default function MealsPage() {
         </div>
 
         <Segmented<KindFilter>
+          pills
+          fullWidth={false}
           layoutId="meals-kind-filter"
           value={kindFilter}
           onChange={setKindFilter}

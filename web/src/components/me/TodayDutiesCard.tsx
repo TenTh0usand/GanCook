@@ -107,9 +107,9 @@ export function TodayDutiesCard({
             return (
               <div
                 key={mt.key}
-                className="flex min-h-[50px] items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0.5"
+                className="flex min-h-[52px] items-center justify-between gap-2 py-1 first:pt-0 last:pb-0"
               >
-                <span className="min-w-0 truncate text-[16px] font-semibold text-ink">
+                <span className="min-w-0 truncate text-[15px] font-semibold text-ink">
                   {t(mt.labelKey)}
                 </span>
 
@@ -133,22 +133,25 @@ export function TodayDutiesCard({
                         onClick={() =>
                           activeDate && onToggle(activeDate, mt.key, kind)
                         }
-                        className={cn(
-                          'inline-flex min-h-[38px] min-w-[54px] sm:min-w-[64px] cursor-pointer select-none items-center justify-center gap-1 rounded-full border px-2 sm:px-2.5 text-xs font-semibold',
-                          'transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-out)]',
-                          'not-disabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                          'disabled:opacity-50',
-                          active
-                            ? cn(meta.bgClass, meta.borderClass, meta.fgClass)
-                            : 'border-hairline bg-surface text-ink-muted hover:border-hairline-strong hover:text-ink-secondary',
-                        )}
+                        className="group/duty inline-flex min-h-[44px] min-w-[54px] sm:min-w-[66px] cursor-pointer select-none items-center justify-center py-1 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)] disabled:opacity-50"
                       >
-                        {active ? (
-                          <CheckIcon size={12} strokeWidth={2.5} />
-                        ) : (
-                          DUTY_ICONS[kind]
-                        )}
-                        <span>{pillLabel}</span>
+                        <span
+                          className={cn(
+                            'inline-flex h-[34px] w-full items-center justify-center gap-1 rounded-full border px-2 sm:px-2.5 text-[12px] font-semibold',
+                            'transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-out)]',
+                            'group-active/duty:scale-[0.94]',
+                            active
+                              ? cn(meta.bgClass, meta.borderClass, meta.fgClass)
+                              : 'border-hairline bg-surface text-ink-muted group-hover/duty:border-hairline-strong group-hover/duty:text-ink-secondary',
+                          )}
+                        >
+                          {active ? (
+                            <CheckIcon size={12} strokeWidth={2.5} />
+                          ) : (
+                            DUTY_ICONS[kind]
+                          )}
+                          <span>{pillLabel}</span>
+                        </span>
                       </button>
                     );
                   })}
@@ -181,7 +184,7 @@ export function TodayDutiesCard({
                 <span className="text-[12px] text-ink-muted">
                   {t(ROLE_META[role].labelKey)}
                 </span>
-                <span className="mt-0.5 text-[18px] font-bold text-ink">
+                <span className="mt-0.5 text-[18px] font-bold tabular-nums text-ink">
                   {count}
                 </span>
               </div>

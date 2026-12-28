@@ -17,13 +17,9 @@ import { EditProfileSheet } from '@/components/me/EditProfileSheet';
 import { TodayDutiesCard } from '@/components/me/TodayDutiesCard';
 import {
   Avatar,
-  Badge,
   Button,
-  Card,
-  CardRowButton,
   DialogSheet,
   PinPad,
-  Segmented,
   useToast,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
@@ -47,6 +43,21 @@ const ACCENT_OPTIONS: ReadonlyArray<{
   { value: 'amber', labelKey: 'me.themeAmber', swatchVar: 'var(--gc-orange-light)' },
   { value: 'green', labelKey: 'me.themeGreen', swatchVar: 'var(--gc-cook-solid)' },
   { value: 'sky', labelKey: 'me.themeSky', swatchVar: 'var(--gc-clean-solid)' },
+];
+
+const SCHEME_OPTIONS: ReadonlyArray<{
+  value: ColorSchemePref;
+  labelKey: string;
+  Icon: typeof SunIcon;
+}> = [
+  { value: 'light', labelKey: 'me.schemeLight', Icon: SunIcon },
+  { value: 'dark', labelKey: 'me.schemeDark', Icon: MoonIcon },
+  { value: 'system', labelKey: 'me.schemeSystem', Icon: SettingsIcon },
+];
+
+const LOCALE_OPTIONS: ReadonlyArray<{ value: Locale; label: string }> = [
+  { value: 'zh', label: '中文' },
+  { value: 'en', label: 'English' },
 ];
 
 export default function MePage() {
@@ -117,7 +128,6 @@ export default function MePage() {
     const targetKey = isToday ? 'todaySlots' : 'yesterdaySlots';
     const prevVal = duties[targetKey]?.[slot]?.[kind] ?? false;
 
-    // Optimistic slot update
     setDuties((prev) => {
       if (!prev) return prev;
       const daySlots = prev[targetKey];
@@ -200,208 +210,290 @@ export default function MePage() {
   if (!user) return null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader title={t('me.title')} subtitle={familyName} />
 
-      {/* Profile Header — Flat Surface without Heavy Card Border */}
-      <section className="flex items-center gap-4 border-b border-hairline pb-5">
-        <button
-          type="button"
-          onClick={() => setEditProfileOpen(true)}
-          aria-label={t('profile.title')}
-          className="shrink-0 cursor-pointer rounded-full transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
-        >
-          <Avatar
-            name={user.name}
-            avatarPath={user.avatarPath}
-            size="xl"
-          />
-        </button>
+      <div className="space-y-7 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:grid-rows-[auto_1fr] lg:items-start lg:gap-x-12 lg:gap-y-7 lg:space-y-0">
+        {/* BLOCK 1 (Mobile Top / Desktop Left-Top): Profile + Duties */}
+        <div className="space-y-7 lg:col-start-1 lg:row-start-1">
+          {/* Profile Header — Flat Surface, Single-Char Avatar */}
+          <section className="flex items-center gap-4 border-b border-hairline pb-5">
+            <button
+              type="button"
+              onClick={() => setEditProfileOpen(true)}
+              aria-label={t('profile.title')}
+              className="shrink-0 cursor-pointer rounded-full transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+            >
+              <Avatar
+                name={user.name}
+                avatarPath={user.avatarPath}
+                size="xl"
+              />
+            </button>
 
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <h2 className="truncate text-[21px] font-bold tracking-[-0.02em] text-ink">
-              {user.name}
-            </h2>
-            {user.isAdmin && (
-              <span className="text-[13px] font-medium text-brand-text">
-                {t('me.admin')}
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 truncate text-[13px] text-ink-muted">
-            {familyName}
-          </p>
-        </div>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => setEditProfileOpen(true)}
-        >
-          {t('profile.title')}
-        </Button>
-      </section>
-
-      {/* Today / Yesterday Kitchen Duties & 4-Color Counts */}
-      <TodayDutiesCard
-        data={duties}
-        loading={dutiesLoading}
-        pendingKey={pendingDutyKey}
-        onToggle={(date, slot, kind) => void handleToggleDuty(date, slot, kind)}
-      />
-
-      {/* Appearance & Preferences — Flat Divided Section */}
-      <section className="space-y-5 border-t border-hairline pt-6">
-        <div className="space-y-2.5">
-          <div className="text-[14px] font-semibold text-ink">
-            {t('me.colorScheme')}
-          </div>
-          <Segmented<ColorSchemePref>
-            value={colorScheme}
-            onChange={setColorScheme}
-            layoutId="me-scheme-pill"
-            ariaLabel={t('me.colorScheme')}
-            options={[
-              {
-                value: 'light',
-                label: t('me.schemeLight'),
-                icon: <SunIcon size={14} />,
-              },
-              {
-                value: 'dark',
-                label: t('me.schemeDark'),
-                icon: <MoonIcon size={14} />,
-              },
-              {
-                value: 'system',
-                label: t('me.schemeSystem'),
-                icon: <SettingsIcon size={14} />,
-              },
-            ]}
-          />
-        </div>
-
-        <div className="space-y-2.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[14px] font-semibold text-ink">
-              {t('me.theme')}
-            </span>
-            <span className="text-[13px] text-ink-muted">
-              {t('me.themeHint')}
-            </span>
-          </div>
-          <div className="grid grid-cols-3 gap-2.5">
-            {ACCENT_OPTIONS.map((opt) => {
-              const active = accent === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setAccent(opt.value)}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="truncate text-[22px] font-bold tracking-[-0.025em] text-ink">
+                  {user.name}
+                </h2>
+                <span
                   className={cn(
-                    'flex min-h-[54px] cursor-pointer select-none items-center justify-center gap-2 rounded-[15px] px-3 transition-colors duration-150 active:scale-[0.97]',
-                    'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                    active
-                      ? 'bg-brand-wash font-semibold text-brand-text'
-                      : 'bg-surface-muted text-ink-muted hover:text-ink',
+                    'text-[13px] font-medium',
+                    user.isAdmin ? 'text-brand-text' : 'text-ink-muted',
                   )}
                 >
-                  <span
-                    className="flex size-5 shrink-0 items-center justify-center rounded-full"
-                    style={{ backgroundColor: opt.swatchVar }}
-                  >
-                    {active && (
-                      <CheckIcon
-                        size={12}
-                        strokeWidth={2.7}
-                        className="text-white"
-                      />
-                    )}
-                  </span>
-                  <span className="text-[13px]">{t(opt.labelKey)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+                  {user.isAdmin
+                    ? t('me.admin')
+                    : locale === 'zh'
+                      ? '家庭成员'
+                      : 'Member'}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-[13px] text-ink-muted">
+                {familyName}
+              </p>
+            </div>
 
-        <div className="space-y-2.5">
-          <div className="text-[14px] font-semibold text-ink">{t('me.language')}</div>
-          <Segmented<Locale>
-            value={locale}
-            onChange={setLocale}
-            layoutId="me-locale-pill"
-            ariaLabel={t('me.language')}
-            options={[
-              { value: 'zh', label: '中文' },
-              { value: 'en', label: 'English' },
-            ]}
+            <Button
+              variant="secondary"
+              size="md"
+              className="shrink-0 px-4 text-[14px]"
+              onClick={() => setEditProfileOpen(true)}
+            >
+              {t('profile.title')}
+            </Button>
+          </section>
+
+          {/* Today / Yesterday Kitchen Duties & 4-Role Counts */}
+          <TodayDutiesCard
+            data={duties}
+            loading={dutiesLoading}
+            pendingKey={pendingDutyKey}
+            onToggle={(date, slot, kind) => void handleToggleDuty(date, slot, kind)}
           />
         </div>
-      </section>
 
-      {/* Personal Scoped API & Agent Access (Self-Serve for Every Member) */}
-      <ApiAccessSection />
+        {/* BLOCK 2 (Mobile Middle / Desktop Right Spanning): Appearance & Language + Personal API Access */}
+        <div className="space-y-7 border-t border-hairline pt-6 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:border-t-0 lg:pt-0">
+          {/* Appearance & Language — Flat Grouped Sections, Selected with Checkmark */}
+          <section className="space-y-5">
+            <h2 className="text-[13px] font-semibold tracking-[0.02em] text-ink-muted">
+              {locale === 'zh' ? '外观与语言' : 'Appearance & Language'}
+            </h2>
 
-      {/* Account & Operations Inset Card */}
-      <Card variant="inset">
-        <CardRowButton onClick={openChangePin} {...pinRowHover.triggerProps}>
-          <div className="flex items-center gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-hairline bg-surface-muted/85 text-ink-secondary shadow-[var(--sheen-top)]">
-              <KeyIcon ref={pinRowHover.ref} size={17} duotone />
-            </span>
-            <span className="text-sm font-semibold text-ink">
-              {t('me.changePassword')}
-            </span>
-          </div>
-          <ChevronRightIcon size={17} className="text-ink-subtle" />
-        </CardRowButton>
-
-        {user.isAdmin && (
-          <CardRowButton
-            onClick={() => navigate('/admin')}
-            {...adminRowHover.triggerProps}
-          >
-            <div className="flex items-center gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-brand-wash-border bg-brand-wash text-brand-text shadow-[var(--sheen-top)]">
-                <ShieldIcon ref={adminRowHover.ref} size={17} />
-              </span>
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-ink">
-                  {t('me.familyAdmin')}
-                </div>
-                <div className="text-xs text-ink-muted">
-                  {locale === 'zh'
-                    ? '成员、分类、定时饭局、R2 存储与 AI 令牌'
-                    : 'Members, categories, schedules, R2 storage & API tokens'}
-                </div>
+            {/* Color Scheme */}
+            <div className="space-y-2.5">
+              <div className="text-[15px] font-semibold text-ink">
+                {t('me.colorScheme')}
+              </div>
+              <div
+                role="radiogroup"
+                aria-label={t('me.colorScheme')}
+                className="grid grid-cols-3 gap-2"
+              >
+                {SCHEME_OPTIONS.map((opt) => {
+                  const active = colorScheme === opt.value;
+                  const Icon = opt.Icon;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setColorScheme(opt.value)}
+                      className={cn(
+                        'flex min-h-[48px] cursor-pointer select-none items-center justify-center gap-1.5 rounded-[14px] border px-2 text-[13px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
+                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                        active
+                          ? 'border-hairline-strong bg-surface font-semibold text-ink shadow-[var(--shadow-segment)]'
+                          : 'border-transparent bg-surface-muted/85 font-medium text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      {active ? (
+                        <CheckIcon
+                          size={14}
+                          strokeWidth={2.6}
+                          className="shrink-0 text-brand-text"
+                        />
+                      ) : (
+                        <Icon size={14} className="shrink-0" />
+                      )}
+                      <span className="whitespace-nowrap">{t(opt.labelKey)}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <ChevronRightIcon size={17} className="text-ink-subtle" />
-          </CardRowButton>
-        )}
 
-        <CardRowButton
-          disabled={loggingOut}
-          onClick={() => void handleLogout()}
-          className="text-danger hover:bg-danger-bg/60"
-          {...logoutRowHover.triggerProps}
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-[var(--tone-danger-border)] bg-danger-bg text-danger shadow-[var(--sheen-top)]">
-              <LogOutIcon ref={logoutRowHover.ref} size={17} />
-            </span>
-            <span className="text-sm font-semibold text-danger">
-              {t('me.logout')}
-            </span>
+            {/* Accent Theme */}
+            <div className="space-y-2.5 border-t border-hairline-soft pt-5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[15px] font-semibold text-ink">
+                  {t('me.theme')}
+                </span>
+                <span className="text-[13px] text-ink-muted">
+                  {t('me.themeHint')}
+                </span>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label={t('me.theme')}
+                className="grid grid-cols-3 gap-2"
+              >
+                {ACCENT_OPTIONS.map((opt) => {
+                  const active = accent === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setAccent(opt.value)}
+                      className={cn(
+                        'flex min-h-[48px] cursor-pointer select-none items-center justify-center gap-2 rounded-[14px] border px-3 text-[13px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
+                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                        active
+                          ? 'border-hairline-strong bg-surface font-semibold text-ink shadow-[var(--shadow-segment)]'
+                          : 'border-transparent bg-surface-muted/85 font-medium text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      <span
+                        className="flex size-5 shrink-0 items-center justify-center rounded-full"
+                        style={{ backgroundColor: opt.swatchVar }}
+                      >
+                        {active && (
+                          <CheckIcon
+                            size={12}
+                            strokeWidth={2.7}
+                            className="text-white"
+                          />
+                        )}
+                      </span>
+                      <span className="truncate">{t(opt.labelKey)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Language */}
+            <div className="space-y-2.5 border-t border-hairline-soft pt-5">
+              <div className="text-[15px] font-semibold text-ink">
+                {t('me.language')}
+              </div>
+              <div
+                role="radiogroup"
+                aria-label={t('me.language')}
+                className="grid grid-cols-2 gap-2"
+              >
+                {LOCALE_OPTIONS.map((opt) => {
+                  const active = locale === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setLocale(opt.value)}
+                      className={cn(
+                        'flex min-h-[48px] cursor-pointer select-none items-center justify-between gap-2 rounded-[14px] border px-4 text-[14px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
+                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                        active
+                          ? 'border-hairline-strong bg-surface font-semibold text-ink shadow-[var(--shadow-segment)]'
+                          : 'border-transparent bg-surface-muted/85 font-medium text-ink-muted hover:text-ink',
+                      )}
+                    >
+                      <span>{opt.label}</span>
+                      {active ? (
+                        <CheckIcon
+                          size={15}
+                          strokeWidth={2.6}
+                          className="shrink-0 text-brand-text"
+                        />
+                      ) : (
+                        <span className="size-[15px] shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Personal Scoped API & Agent Access (Self-Serve for Every Member) */}
+          <ApiAccessSection />
+        </div>
+
+        {/* BLOCK 3 (Mobile Bottom / Desktop Left-Bottom): Account & Family + Separated Logout */}
+        <section className="space-y-3 border-t border-hairline pt-6 lg:col-start-1 lg:row-start-2">
+          <h2 className="text-[13px] font-semibold tracking-[0.02em] text-ink-muted">
+            {locale === 'zh' ? '账户与家庭' : 'Account & Family'}
+          </h2>
+
+          <div className="divide-y divide-hairline-soft border-y border-hairline">
+            <button
+              type="button"
+              onClick={openChangePin}
+              {...pinRowHover.triggerProps}
+              className="flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors duration-150 hover:text-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-muted text-ink-secondary">
+                  <KeyIcon ref={pinRowHover.ref} size={17} duotone />
+                </span>
+                <span className="truncate text-[15px] font-semibold text-ink">
+                  {t('me.changePassword')}
+                </span>
+              </div>
+              <ChevronRightIcon size={17} className="shrink-0 text-ink-subtle" />
+            </button>
+
+            {user.isAdmin && (
+              <button
+                type="button"
+                data-me-admin-entry="true"
+                onClick={() => navigate('/admin')}
+                {...adminRowHover.triggerProps}
+                className="flex min-h-[62px] w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors duration-150 hover:text-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-wash text-brand-text">
+                    <ShieldIcon ref={adminRowHover.ref} size={17} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-[15px] font-semibold text-ink">
+                      {t('me.familyAdmin')}
+                    </div>
+                    <div className="line-clamp-2 text-[12px] leading-snug text-ink-muted">
+                      {locale === 'zh'
+                        ? '成员、分类、定时饭局、R2 存储与 AI 令牌'
+                        : 'Members, categories, schedules, R2 storage & API tokens'}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRightIcon size={17} className="shrink-0 text-ink-subtle" />
+              </button>
+            )}
           </div>
-        </CardRowButton>
-      </Card>
+
+          {/* Separated Destructive Action */}
+          <div className="pt-2">
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
+              {...logoutRowHover.triggerProps}
+              className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-danger-bg/65 px-5 text-[15px] font-semibold text-danger transition-colors duration-150 hover:bg-danger-bg active:scale-[0.98] disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+            >
+              <LogOutIcon ref={logoutRowHover.ref} size={17} />
+              <span>{t('me.logout')}</span>
+            </button>
+          </div>
+        </section>
+      </div>
 
       {/* Quiet System Info Footer */}
-      <footer className="pt-2 text-center text-[12px] text-ink-muted">
+      <footer className="border-t border-hairline-soft pt-4 text-center text-[12px] text-ink-muted">
         {t('update.title')} · v{version} · {t('update.editionBadge')}
       </footer>
 
@@ -426,7 +518,7 @@ export default function MePage() {
             {pinStep === 'new' ? (
               <Button
                 variant="ghost"
-                size="sm"
+                size="md"
                 disabled={pinSubmitting}
                 onClick={() => {
                   setPinStep('old');

@@ -208,14 +208,14 @@ export function EditProfileSheet({
               <img
                 src={previewUrl}
                 alt={name || user.name}
-                className="size-24 rounded-full bg-surface-muted object-cover outline outline-1 -outline-offset-1 outline-black/10 shadow-[var(--shadow-elev-1)] dark:outline-white/10"
+                className="size-24 rounded-full bg-surface-muted object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
               />
             ) : (
               <Avatar
                 name={name || user.name}
                 avatarPath={user.avatarPath}
                 size="xl"
-                className="size-24 text-2xl shadow-[var(--shadow-elev-1)]"
+                className="size-24 text-2xl"
               />
             )}
             {processing && (

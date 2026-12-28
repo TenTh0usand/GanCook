@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { m, useReducedMotion } from 'motion/react';
 import {
@@ -113,7 +113,7 @@ function DockItem({
         />
       )}
       <span className="relative z-10 flex items-center justify-center">
-        <Icon size={22} strokeWidth={active ? 2.1 : 1.75} />
+        <Icon size={23} duotone={active} strokeWidth={active ? 2.1 : 1.7} />
       </span>
       <span
         className={cn(
@@ -191,6 +191,46 @@ export function AppShell() {
   const hideDock = isDockHiddenRoute(location.pathname);
   const wide = isWideRoute(location.pathname);
 
+  // Sync visualViewport height & soft-keyboard offset for iPhone Safari / standalone PWA
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const root = document.documentElement;
+    const vv = window.visualViewport;
+
+    const updateViewport = () => {
+      const vh = vv ? vv.height : window.innerHeight;
+      const offsetTop = vv ? vv.offsetTop : 0;
+      const kbOffset = Math.max(0, Math.round(window.innerHeight - vh - offsetTop));
+      root.style.setProperty('--vvh', `${Math.round(vh)}px`);
+      root.style.setProperty('--kb-offset', `${kbOffset}px`);
+      if (kbOffset > 100 && window.innerWidth < 1024) {
+        root.setAttribute('data-kb-open', 'true');
+      } else {
+        root.removeAttribute('data-kb-open');
+      }
+    };
+
+    updateViewport();
+    vv?.addEventListener('resize', updateViewport);
+    vv?.addEventListener('scroll', updateViewport);
+    window.addEventListener('resize', updateViewport);
+    return () => {
+      vv?.removeEventListener('resize', updateViewport);
+      vv?.removeEventListener('scroll', updateViewport);
+      window.removeEventListener('resize', updateViewport);
+      root.removeAttribute('data-kb-open');
+      root.style.removeProperty('--vvh');
+      root.style.removeProperty('--kb-offset');
+    };
+  }, []);
+
+  // Keep scroll position clean on route transitions without forced smooth scrolling
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+  }, [location.pathname]);
+
   return (
     <div className="min-h-dvh bg-canvas text-ink">
       {!hideDock && <DesktopSidebar />}
@@ -208,11 +248,11 @@ export function AppShell() {
         <>
           <div
             aria-hidden="true"
-            className="gc-bottom-fade pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[116px] lg:hidden"
+            className="gc-mobile-dock gc-bottom-fade pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[116px] lg:hidden"
           />
           <nav
             aria-label="Primary navigation"
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-[13px] lg:hidden"
+            className="gc-mobile-dock pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-[13px] lg:hidden"
             style={{ paddingBottom: 'max(18px, calc(var(--safe-b) + 12px))' }}
           >
             <div className="gc-glass-bar pointer-events-auto flex h-[66px] w-full max-w-[404px] items-center rounded-[50px] p-[5px]">
@@ -260,9 +300,11 @@ export function PageHeader({
             onClick={() =>
               typeof backTo === 'number' ? navigate(backTo) : navigate(backTo)
             }
-            className="relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+            className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full -ms-0.5 text-ink transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
           >
-            <ChevronLeftIcon size={21} strokeWidth={2} />
+            <span className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted">
+              <ChevronLeftIcon size={21} strokeWidth={2} />
+            </span>
           </button>
           <div className="min-w-0">
             <h1
@@ -293,7 +335,7 @@ export function PageHeader({
       <div className="flex min-w-0 flex-1 items-baseline gap-3">
         <h1
           tabIndex={-1}
-          className="shrink-0 text-[34px] font-bold leading-[42px] tracking-[-0.03em] text-ink outline-none lg:text-[32px]"
+          className="shrink-0 text-[32px] font-bold leading-[42px] tracking-[-0.03em] text-ink outline-none"
         >
           {title}
         </h1>

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { m, useReducedMotion } from 'motion/react';
-import { CrownIcon, HeartIcon } from '@/components/icons';
-import { AvatarStack, Badge, Card, useToast } from '@/components/ui';
+import { CameraIcon, CrownIcon, HeartIcon } from '@/components/icons';
+import { AvatarStack, useToast } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { cn, uploadUrl } from '@/lib/format';
@@ -18,6 +18,7 @@ export interface PhotoVoteSectionProps {
   onVoteFailed: () => void;
 }
 
+/** Cardless horizontal cover-photo voting strip (V2 Editorial) */
 export function PhotoVoteSection({
   mealId,
   photos,
@@ -31,6 +32,7 @@ export function PhotoVoteSection({
   const toast = useToast();
   const reduce = useReducedMotion();
   const [busyPhotoId, setBusyPhotoId] = useState<string | null>(null);
+  const [brokenPhotoIds, setBrokenPhotoIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const { maxVotes, totalVoters } = useMemo(() => {
     let max = 0;
@@ -63,27 +65,24 @@ export function PhotoVoteSection({
   };
 
   return (
-    <Card className="space-y-3">
-      <div className="flex items-start justify-between gap-2">
+    <section className="space-y-3.5 border-t border-hairline pt-6">
+      <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <CrownIcon size={18} className="shrink-0 text-brand-text" />
-            <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
-              {t('vote.title')}
-            </h2>
-          </div>
-          <p className="mt-0.5 text-xs text-ink-muted">{t('vote.hint')}</p>
+          <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
+            {t('vote.title')}
+          </h2>
+          <p className="mt-0.5 text-[13px] text-ink-muted">{t('vote.hint')}</p>
         </div>
 
         {totalVoters > 0 && (
-          <Badge tone="brand" size="xs" className="font-mono tabular-nums">
+          <span className="shrink-0 text-[13px] font-medium tabular-nums text-brand-text">
             {t('vote.voters', { n: totalVoters })}
-          </Badge>
+          </span>
         )}
       </div>
 
-      {/* Horizontal Scrollable Voting Cards with Scroll-Driven Edge Fade */}
-      <div className="gc-scroll-x gc-scroll-x-fade -mx-1 gap-2.5 px-1 pb-1 snap-x snap-proximity">
+      {/* Horizontal Scrollable Voting Strip */}
+      <div className="gc-scroll-x gc-scroll-x-fade -mx-1 gap-3 px-1 py-1 snap-x snap-proximity">
         {photos.map((photo) => {
           const isVoted = photo.id === myVotePhotoId;
           const isWinner = maxVotes > 0 && photo.id === coverPhotoId;
@@ -97,58 +96,59 @@ export function PhotoVoteSection({
               aria-pressed={isVoted}
               onClick={() => void handleVote(photo.id)}
               className={cn(
-                'group relative flex w-[148px] shrink-0 snap-start cursor-pointer flex-col overflow-hidden rounded-2xl border bg-surface text-left',
-                'transition-[transform,border-color,box-shadow] duration-150 ease-[var(--ease-out)]',
+                'group relative flex w-[152px] shrink-0 snap-start cursor-pointer flex-col overflow-hidden rounded-[18px] bg-surface-muted/75 text-left',
+                'transition-[transform,box-shadow] duration-150 ease-[var(--ease-out)]',
                 'not-disabled:active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
-                isVoted
-                  ? 'border-brand-strong ring-2 ring-brand/45 shadow-[var(--shadow-elev-1)]'
-                  : 'border-hairline hover:border-hairline-strong',
+                isVoted && 'ring-2 ring-brand-indicator',
               )}
             >
-              {/* Photo Thumb */}
               <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-muted">
-                {src && (
+                {src && !brokenPhotoIds.has(photo.id) ? (
                   <img
                     src={src}
                     alt=""
                     loading="lazy"
-                    className="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+                    onError={() =>
+                      setBrokenPhotoIds((prev) => new Set(prev).add(photo.id))
+                    }
+                    className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out)] group-hover:scale-[1.03]"
                   />
+                ) : (
+                  <div className="flex size-full items-center justify-center text-ink-muted/70">
+                    <CameraIcon size={22} />
+                  </div>
                 )}
 
-                {/* Animated Winning Crown Badge with Magpie One-Shot Golden Glint */}
                 {isWinner && (
                   <m.span
                     key={`winner-${photo.id}-${photo.votes}`}
                     initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: -4 }}
                     animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
                     transition={SPRINGS.bouncy}
-                    className="gc-glint absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-brand-fg shadow-sm"
+                    className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-[#fffefa]/92 px-2 py-0.5 text-[10px] font-bold text-[#201f1b] backdrop-blur-sm"
                   >
-                    <CrownIcon size={12} strokeWidth={2.2} />
-                    <span className="font-mono tabular-nums">TOP</span>
+                    <CrownIcon size={11} strokeWidth={2.3} className="text-[var(--gc-orange-light)]" />
+                    <span className="tabular-nums">TOP</span>
                   </m.span>
                 )}
 
-                {/* Active Voted Pill */}
                 <span
                   aria-hidden="true"
                   className={cn(
-                    'absolute right-1.5 top-1.5 inline-flex size-7 items-center justify-center rounded-full backdrop-blur-sm transition-colors duration-150',
+                    'absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full backdrop-blur-sm transition-colors duration-150',
                     isVoted
-                      ? 'bg-brand text-brand-fg shadow-sm'
-                      : 'bg-hero-dark/45 text-white/85 group-hover:bg-hero-dark/65',
+                      ? 'bg-[var(--gc-orange-light)] text-white'
+                      : 'bg-hero-dark/45 text-white/90 group-hover:bg-hero-dark/65',
                   )}
                 >
                   <HeartIcon size={14} strokeWidth={isVoted ? 2.4 : 1.9} />
                 </span>
               </div>
 
-              {/* Vote Count & Voter Avatars */}
-              <div className="flex min-h-[40px] items-center justify-between gap-1.5 px-2.5 py-2">
+              <div className="flex min-h-[42px] items-center justify-between gap-1.5 px-3 py-2">
                 <span
                   className={cn(
-                    'font-mono text-xs font-semibold tabular-nums',
+                    'text-[13px] font-semibold tabular-nums',
                     isVoted ? 'text-brand-text' : 'text-ink-secondary',
                   )}
                 >
@@ -157,13 +157,13 @@ export function PhotoVoteSection({
                 {photo.voters.length > 0 ? (
                   <AvatarStack users={photo.voters} max={3} size="xs" />
                 ) : (
-                  <span className="text-[11px] text-ink-subtle">—</span>
+                  <span className="text-[12px] text-ink-subtle">—</span>
                 )}
               </div>
             </button>
           );
         })}
       </div>
-    </Card>
+    </section>
   );
 }

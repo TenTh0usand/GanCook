@@ -81,7 +81,7 @@ export function PhotoPickerPair({
 }: PhotoPickerPairProps) {
   const t = useT();
   const pillBase =
-    'gap-1.5 rounded-lg border border-hairline bg-gradient-to-b from-[var(--btn-sec-top)] to-[var(--btn-sec-bottom)] px-3.5 text-sm font-medium text-[var(--btn-sec-fg)] shadow-[var(--sheen-top)] hover:border-hairline-strong';
+    'min-h-[44px] min-w-[44px] gap-1.5 rounded-full bg-surface-muted px-4 text-[13px] font-medium text-ink transition-colors duration-150 hover:bg-surface-hover';
 
   return (
     <div className={cn('inline-flex items-center gap-2', className)}>
@@ -93,7 +93,7 @@ export function PhotoPickerPair({
         onFiles={onFiles}
         className={pillBase}
       >
-        <CameraIcon size={16} />
+        <CameraIcon size={15} />
         <span>{t('photo.camera')}</span>
       </FileTrigger>
       <FileTrigger
@@ -104,7 +104,7 @@ export function PhotoPickerPair({
         onFiles={onFiles}
         className={pillBase}
       >
-        <ImageIcon size={16} />
+        <ImageIcon size={15} />
         <span>{t('photo.library')}</span>
       </FileTrigger>
     </div>

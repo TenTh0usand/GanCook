@@ -43,9 +43,38 @@ export function getResolvedDark(pref: ColorSchemePref): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
+export function syncThemeColorMeta(pref: ColorSchemePref): void {
+  if (typeof document === 'undefined') return;
+  const dark = getResolvedDark(pref);
+  const color = dark ? '#141311' : '#fffefa';
+  const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metas.length > 0) {
+    metas.forEach((m, idx) => {
+      if (pref === 'system') {
+        if (idx === 0) {
+          m.setAttribute('media', '(prefers-color-scheme: light)');
+          m.setAttribute('content', '#fffefa');
+        } else {
+          m.setAttribute('media', '(prefers-color-scheme: dark)');
+          m.setAttribute('content', '#141311');
+        }
+      } else {
+        m.removeAttribute('media');
+        m.setAttribute('content', color);
+      }
+    });
+  }
+  const sb = document.querySelector<HTMLMetaElement>(
+    'meta[name="apple-mobile-web-app-status-bar-style"]',
+  );
+  if (sb) {
+    sb.setAttribute('content', dark ? 'black-translucent' : 'default');
+  }
+}
+
 /**
  * Anti-smear theme toggle: disables CSS transitions synchronously for 2 animation
- * frames while swapping <meta name="color-scheme"> so all surfaces snap cleanly.
+ * frames while swapping <meta name="color-scheme"> & dynamic theme-color so all surfaces snap cleanly.
  */
 export function applyColorSchemeNoFlash(next: ColorSchemePref): void {
   if (typeof document === 'undefined') return;
@@ -65,6 +94,8 @@ export function applyColorSchemeNoFlash(next: ColorSchemePref): void {
   } catch {
     if (meta) meta.content = next === 'system' ? 'light dark' : next;
   }
+
+  syncThemeColorMeta(next);
 
   void document.body.offsetHeight;
   requestAnimationFrame(() => {

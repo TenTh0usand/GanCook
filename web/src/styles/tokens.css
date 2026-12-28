@@ -6,22 +6,23 @@
 :root {
   /* Warm Neutral Paper & Ink (AGENT-DESIGN.md) */
   --gc-white: #ffffff;
-  --gc-sidebar-light: #f8f8f7;
-  --gc-sidebar-active-light: #ebebe9;
-  --gc-fill-light: #f3f3f2;
-  --gc-ink-light: #191917;
+  --gc-paper-light: #fffefa;
+  --gc-sidebar-light: #f6f5f0;
+  --gc-sidebar-active-light: #eae8df;
+  --gc-fill-light: #f3f2ed;
+  --gc-ink-light: #201f1b;
   --gc-body-light: #353532;
   --gc-secondary-light: #545451;
-  --gc-muted-light: #70706e;
+  --gc-muted-light: #706b62;
   --gc-subtle-light: #9a9a97;
 
   /* Dark Mode True Neutral Charcoal */
-  --gc-paper-dark: #0d0d0e;
-  --gc-sidebar-dark: #141415;
-  --gc-sidebar-active-dark: #262627;
-  --gc-elevated-dark: #1c1c1e;
-  --gc-fill-dark: #262627;
-  --gc-hover-dark: #2f2f31;
+  --gc-paper-dark: #141311;
+  --gc-sidebar-dark: #1b1a18;
+  --gc-sidebar-active-dark: #2c2b28;
+  --gc-elevated-dark: #23221f;
+  --gc-fill-dark: #2c2b28;
+  --gc-hover-dark: #35332e;
   --gc-ink-dark: #fafaf9;
   --gc-body-dark: #e5e5e3;
   --gc-secondary-dark: #c8c8cc;
@@ -33,9 +34,9 @@
   --gc-accent-dark: #ff995e;
   --gc-soft-light: #ffede1;
   --gc-soft-dark: #402716;
-  --gc-orange-light: #ef6925;
-  --gc-check-light: #db570e;
-  --gc-orange-dark: #ff8d4b;
+  --gc-orange-light: #e65319;
+  --gc-check-light: #d94b12;
+  --gc-orange-dark: #ff8b53;
   --gc-check-ink-dark: #281509;
 
   /* Role & Semantic Primitives (Restrained — used ONLY when selected/meaningful) */
@@ -90,10 +91,10 @@
   }
 
   /* Surfaces — Pure Neutral Canvas, Zero Unnecessary Card Layering */
-  --bg-canvas: light-dark(var(--gc-white), var(--gc-paper-dark));
+  --bg-canvas: light-dark(var(--gc-paper-light), var(--gc-paper-dark));
   --bg-sidebar: light-dark(var(--gc-sidebar-light), var(--gc-sidebar-dark));
   --bg-sidebar-active: light-dark(var(--gc-sidebar-active-light), var(--gc-sidebar-active-dark));
-  --bg-surface: light-dark(var(--gc-white), var(--gc-paper-dark));
+  --bg-surface: light-dark(var(--gc-paper-light), var(--gc-paper-dark));
   --bg-surface-elevated: light-dark(var(--gc-white), var(--gc-elevated-dark));
   --bg-surface-muted: light-dark(var(--gc-fill-light), var(--gc-fill-dark));
   --bg-surface-hover: light-dark(var(--gc-sidebar-active-light), var(--gc-hover-dark));
@@ -105,8 +106,18 @@
   --bg-glass-fallback: light-dark(#ffffff, #1c1c1e);
   --bg-backdrop: light-dark(rgba(0, 0, 0, 0.36), rgba(0, 0, 0, 0.52));
 
-  /* Hero No-Cover Warm Wheat Surface (shots/03.png) */
-  --hero-art-bg: light-dark(#fff1d4, #261e14);
+  /* Hero No-Cover Warm Wheat & Editorial Surfaces (shots/02, 03, 05) */
+  --hero-art-bg: light-dark(#ffedc9, #362719);
+  --hero-art-end: light-dark(#ffda9f, #21190f);
+  --receipt: light-dark(#f8eed9, #2c241b);
+  --receipt-muted: light-dark(#746551, #b8a894);
+  --receipt-frac: light-dark(#7b6a53, #a89986);
+  --season: light-dark(#f9ebdb, #2f231b);
+  --season-ink: light-dark(#321d0f, #faf5ee);
+  --season-muted: light-dark(#694c36, #cbb8a4);
+  --sketch-bg: light-dark(#f3f2dc, #292a1e);
+  --sketch-ink: light-dark(#293117, #eef0dc);
+  --sketch-muted: light-dark(#5b5b43, #b5b79c);
   --hero-art-ink: light-dark(#382615, #faedd8);
   --hero-art-flag: light-dark(#934005, #ff995e);
   --hero-art-dot: light-dark(#eb6f13, #ff8d4b);
@@ -125,7 +136,7 @@
   /* Primary Structural Action (High-Contrast Ink Pill) */
   --action-bg: light-dark(var(--gc-ink-light), var(--gc-ink-dark));
   --action-bg-hover: light-dark(#2e2e2b, #e7e7e4);
-  --action-fg: light-dark(var(--gc-white), var(--gc-paper-dark));
+  --action-fg: light-dark(var(--gc-paper-light), var(--gc-paper-dark));
 
   /* Neutral Secondary Button (Flat, Zero Gradient) */
   --btn-sec-top: light-dark(var(--gc-fill-light), var(--gc-fill-dark));
@@ -201,6 +212,30 @@
   --role-out-solid: light-dark(var(--gc-out-solid), #e87298);
   --role-out-rgb: 184 60 99;
 
+  /* Heatmap Perceptual 5-Step Luminance Scales (Light + Dark, Grayscale-Safe) */
+  --hm-future: light-dark(#f6f5f0, #1a1917);
+  --hm-empty: light-dark(#ecebe4, #242320);
+
+  --hm-cook-1: light-dark(#a9dcc5, #215c45);
+  --hm-cook-2: light-dark(#64be98, #2d8461);
+  --hm-cook-3: light-dark(#26986a, #41b586);
+  --hm-cook-4: light-dark(#166b49, #73deb0);
+
+  --hm-order-1: light-dark(#f9c4a6, #6b3820);
+  --hm-order-2: light-dark(#f39667, #a44f27);
+  --hm-order-3: light-dark(#e65e1e, #dc6d37);
+  --hm-order-4: light-dark(#ad3b08, #ff9d66);
+
+  --hm-prep-1: light-dark(#f4d99e, #5f4518);
+  --hm-prep-2: light-dark(#e4b14d, #946a1e);
+  --hm-prep-3: light-dark(#c97d14, #ca932c);
+  --hm-prep-4: light-dark(#8f5306, #f7c76a);
+
+  --hm-clean-1: light-dark(#b2d0ee, #1d4066);
+  --hm-clean-2: light-dark(#72a4d8, #2b629c);
+  --hm-clean-3: light-dark(#3a77b8, #4b90d6);
+  --hm-clean-4: light-dark(#214e80, #88c1fa);
+
   /* Elevation — ONLY Floating Dock, Floating Cart, Segmented Active & Sheets Carry Shadow */
   --shadow-card: none;
   --shadow-card-lifted: none;
@@ -229,6 +264,8 @@
   /* Typography — Native Chinese System Sans-Serif First (AGENT-DESIGN.md) */
   --font-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
     "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-serif-editorial: Georgia, "Songti SC", "Noto Serif SC", "Source Han Serif SC",
+    "STSong", "Microsoft YaHei", serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Radii (Photos, Inputs & Deliberate Surfaces Only) */
@@ -247,9 +284,11 @@
   --ctl-h-lg: 48px;
   --target-min: 44px;
   --dock-h: 66px;
-  --sidebar-w: 236px;
+  --sidebar-w: 220px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  --vvh: 100dvh;
+  --kb-offset: 0px;
 
   /* Motion Timing Tokens */
   --dur-instant: 100ms;
@@ -344,6 +383,7 @@
   --color-role-out-solid: var(--role-out-solid);
 
   --font-sans: var(--font-sans);
+  --font-serif: var(--font-serif-editorial);
   --font-mono: var(--font-mono);
 
   --radius-xs: var(--radius-xs);
@@ -387,7 +427,7 @@ p, li {
   text-wrap: pretty;
 }
 
-/* Main Content Shell: Mobile 402px canvas (20px side gutters) -> Desktop 236px sidebar + 56px padding */
+/* Main Content Shell: Mobile 402px canvas (20px side gutters) -> Desktop 220px sidebar + 56px padding */
 .gc-shell {
   margin-inline: auto;
   min-block-size: 100dvh;
@@ -395,7 +435,7 @@ p, li {
   max-inline-size: 460px;
   padding-inline: 20px;
   padding-block-start: calc(6px + var(--safe-t));
-  padding-block-end: calc(var(--dock-h) + var(--safe-b) + 54px);
+  padding-block-end: calc(var(--dock-h) + var(--safe-b) + 60px);
 }
 
 .gc-shell[data-dock="hidden"] {
@@ -407,7 +447,7 @@ p, li {
     margin-inline: 0;
     margin-inline-start: var(--sidebar-w);
     inline-size: calc(100% - var(--sidebar-w));
-    max-inline-size: 1204px;
+    max-inline-size: 1220px;
     padding-inline: 56px;
     padding-block-start: 28px;
     padding-block-end: 64px;
@@ -470,6 +510,13 @@ p, li {
   }
 }
 
+/* Hide floating bottom dock/cart on mobile while soft keyboard is open so focused inputs & first search results are never obscured */
+@media (width < 1024px) {
+  html[data-kb-open="true"] .gc-mobile-dock {
+    display: none;
+  }
+}
+
 /* ==========================================================================
    5. NATIVE <dialog> BOTTOM SHEET / MODAL (AGENT-DESIGN.md: 32px radius, solid surface)
    ========================================================================== */
@@ -481,9 +528,9 @@ dialog.gc-dialog {
   background: transparent;
   color: var(--ink-primary);
   max-inline-size: 100vw;
-  max-block-size: 92dvh;
+  max-block-size: min(92dvh, var(--vvh, 100dvh));
   inline-size: 100%;
-  inset: auto 0 0 0;
+  inset: auto 0 var(--kb-offset, 0px) 0;
   overflow: visible;
   opacity: 0;
   transform: translateY(100%);
@@ -505,9 +552,10 @@ dialog.gc-dialog[open] {
 }
 
 dialog.gc-dialog[data-closing="true"] {
+  pointer-events: auto;
   opacity: 0;
   transform: translateY(100%);
-  transition-duration: 240ms;
+  transition-duration: 320ms;
   transition-timing-function: ease-in;
 }
 
@@ -583,6 +631,35 @@ dialog.gc-dialog[data-closing="true"]::backdrop {
 /* ==========================================================================
    6. HORIZONTAL SCROLL & EDGE-FADE MASK (Category Ribbon, shots/01.png)
    ========================================================================== */
+.gc-receipt {
+  mask: radial-gradient(circle 4px at 50% 100%, transparent 3.5px, #000 4px) bottom / 14px 100% repeat-x;
+}
+
+.gc-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 21px 14px;
+  align-items: start;
+}
+
+@media (width < 1024px) {
+  .gc-gallery > button:nth-child(4n + 2):has(+ button + button) > div,
+  .gc-gallery > button:nth-child(4n + 3):has(+ button) > div {
+    aspect-ratio: 1.6;
+  }
+
+  .gc-gallery > button:nth-child(4n) {
+    margin-block-start: calc(100% / 1.6 - 100% / 1.21);
+  }
+}
+
+@media (min-width: 1024px) {
+  .gc-gallery {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 28px 22px;
+  }
+}
+
 .gc-scroll-x {
   display: flex;
   overflow-x: auto;

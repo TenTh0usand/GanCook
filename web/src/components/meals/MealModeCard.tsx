@@ -8,10 +8,10 @@ import {
   UtensilsIcon,
   type AnimatedIconHandle,
 } from '@/components/icons';
-import { Badge, Button, DialogSheet, useToast } from '@/components/ui';
+import { Button, DialogSheet, useToast } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
-import { cn, formatCents } from '@/lib/format';
+import { cn } from '@/lib/format';
 import { fireMoneyBurst } from '@/lib/money-burst';
 import { SPRINGS } from '@/lib/motion';
 import type { MealDetail, MealKind } from '@/lib/types';
@@ -93,30 +93,45 @@ export function MealModeCard({
     }, 180);
   };
 
-  // Outing quick summary line when money/category already recorded
-  const outMetaParts: string[] = [];
-  if (meal.outCategory) {
-    outMetaParts.push(t(`outing.cat.${meal.outCategory}`));
-  }
-  if (meal.totalCents != null) {
-    outMetaParts.push(t('outing.totalShort', { n: formatCents(meal.totalCents) }));
-  }
-  if (meal.totalCents != null && meal.headcount && meal.headcount > 0) {
-    outMetaParts.push(
-      t('outing.perShort', {
-        n: formatCents(Math.round(meal.totalCents / meal.headcount)),
-      }),
-    );
-  }
+  // Home 3-state heading & concise subtitle (never shows "点你想吃的 / 点菜已结束" on cooking/done)
+  const homeTitle = canOrder
+    ? t('detail.pick')
+    : dishCount > 0
+      ? locale === 'en'
+        ? `${dishCount} dishes ordered`
+        : `本餐已点 ${dishCount} 道菜`
+      : locale === 'en'
+        ? 'Home meal'
+        : '在家做饭';
 
   const homeSubtitle = canOrder
     ? t('order.cta')
     : meal.status === 'cancelled'
       ? t('detail.orderCancelled')
-      : t('detail.orderEnded');
+      : myOrderCount > 0
+        ? locale === 'en'
+          ? `You picked ${myOrderCount}`
+          : `我点了 ${myOrderCount} 道`
+        : meal.status === 'cooking'
+          ? locale === 'en'
+            ? 'Cooking in progress'
+            : '正在做饭中'
+          : locale === 'en'
+            ? 'Meal completed'
+            : '本餐已完成';
 
-  const outSubtitle =
-    outMetaParts.length > 0 ? outMetaParts.join(' · ') : t('detail.outSub');
+  // Outing venue card shows ONLY place + single category tag (no duplicated spend/per-capita here)
+  const hasOutingDetails = Boolean(
+    meal.venueName?.trim() ||
+      meal.outCategory ||
+      meal.totalCents != null ||
+      meal.paidCents != null,
+  );
+  const outSubtitle = meal.outCategory
+    ? t(`outing.cat.${meal.outCategory}`)
+    : !hasOutingDetails
+      ? t('detail.outSub')
+      : null;
 
   const flipInitial = reduce
     ? { opacity: 0 }
@@ -131,115 +146,124 @@ export function MealModeCard({
   return (
     <>
       <section
-        aria-label={isOut ? t('outing.label') : t('detail.pick')}
+        aria-label={isOut ? t('outing.label') : homeTitle}
         className={cn(
           'relative overflow-hidden rounded-[22px] p-4 transition-colors duration-300 ease-[var(--ease-out)]',
           isOut ? 'bg-role-out-bg' : 'bg-surface-muted',
         )}
       >
-        <div className="relative z-10 flex items-center gap-3">
-          {/* Clickable 44x44 3D flip mode icon chip */}
-          <button
-            ref={iconBtnRef}
-            type="button"
-            disabled={switching}
-            onClick={() => setConfirmOpen(true)}
-            aria-label={isOut ? t('mode.toHome') : t('mode.toOut')}
-            title={isOut ? t('mode.toHome') : t('mode.toOut')}
-            style={{ perspective: '240px' }}
-            className={cn(
-              'relative flex size-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-[14px] bg-canvas',
-              'transition-[transform,color] duration-150 ease-[var(--ease-out)]',
-              'not-disabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
-              'disabled:opacity-60',
-              isOut ? 'text-role-out' : 'text-brand-text',
-            )}
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              <m.span
-                key={`${meal.kind}-${flipSeq}`}
-                initial={flipInitial}
-                animate={flipAnimate}
-                exit={flipExit}
-                transition={SPRINGS.bouncy}
-                className="flex items-center justify-center"
-              >
-                {isOut ? (
-                  <StoreIcon ref={iconHandleRef} size={22} strokeWidth={2} />
-                ) : (
-                  <UtensilsIcon ref={iconHandleRef} size={22} strokeWidth={2} />
-                )}
-              </m.span>
-            </AnimatePresence>
-          </button>
-
-          {/* Title & Subtitle */}
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h2 className="truncate text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
-                {isOut
-                  ? meal.venueName || t('detail.outTitle')
-                  : t('detail.pick')}
-              </h2>
-              {!isOut && myOrderCount > 0 && (
-                <span className="font-mono text-xs font-semibold tabular-nums text-brand-text">
-                  {t('detail.picked', { n: myOrderCount })}
-                </span>
-              )}
-              {isOut && (
-                <Badge tone="out" size="xs">
-                  {t('outing.label')}
-                </Badge>
-              )}
-            </div>
-            <p
-              className={cn(
-                'mt-0.5 truncate text-xs leading-4',
-                isOut && outMetaParts.length > 0
-                  ? 'font-mono font-medium tabular-nums text-role-out'
-                  : 'text-ink-secondary',
-              )}
-            >
-              {isOut ? outSubtitle : homeSubtitle}
-            </p>
+        <div className="relative z-10 space-y-3.5">
+          <div className="flex items-start gap-3">
+            {/* Clickable 44x44 3D flip mode icon chip */}
             <button
+              ref={iconBtnRef}
               type="button"
               disabled={switching}
               onClick={() => setConfirmOpen(true)}
+              aria-label={isOut ? t('mode.toHome') : t('mode.toOut')}
+              title={isOut ? t('mode.toHome') : t('mode.toOut')}
+              style={{ perspective: '240px' }}
               className={cn(
-                'mt-1 inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold underline-offset-2 hover:underline',
-                isOut ? 'text-role-out/85' : 'text-brand-wash-fg/85',
+                'relative flex size-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-[14px] bg-canvas',
+                'transition-[transform,color] duration-150 ease-[var(--ease-out)]',
+                'not-disabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+                'disabled:opacity-60',
+                isOut ? 'text-role-out' : 'text-brand-text',
               )}
             >
-              {isOut ? t('mode.toHome') : t('mode.toOut')}
+              <AnimatePresence mode="wait" initial={false}>
+                <m.span
+                  key={`${meal.kind}-${flipSeq}`}
+                  initial={flipInitial}
+                  animate={flipAnimate}
+                  exit={flipExit}
+                  transition={SPRINGS.bouncy}
+                  className="flex items-center justify-center"
+                >
+                  {isOut ? (
+                    <StoreIcon ref={iconHandleRef} size={22} strokeWidth={2} />
+                  ) : (
+                    <UtensilsIcon ref={iconHandleRef} size={22} strokeWidth={2} />
+                  )}
+                </m.span>
+              </AnimatePresence>
             </button>
+
+            {/* Title, Place/Order Summary & >=44x44 Mode Switch Trigger */}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h2 className="line-clamp-2 break-words text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-ink">
+                      {isOut
+                        ? meal.venueName?.trim() || t('detail.outTitle')
+                        : homeTitle}
+                    </h2>
+                    {!isOut && canOrder && myOrderCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-brand-wash px-2 py-0.5 text-[11px] font-semibold tabular-nums text-brand-text">
+                        {locale === 'en' ? `${myOrderCount} picked` : `已点 ${myOrderCount} 道`}
+                      </span>
+                    )}
+                  </div>
+                  {(isOut ? outSubtitle : homeSubtitle) && (
+                    <p
+                      className={cn(
+                        'mt-1 text-[13px] leading-[19px] tabular-nums',
+                        isOut && meal.outCategory
+                          ? 'font-medium text-role-out'
+                          : 'text-ink-muted',
+                      )}
+                    >
+                      {isOut ? outSubtitle : homeSubtitle}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  data-mode-switch="true"
+                  disabled={switching}
+                  onClick={() => setConfirmOpen(true)}
+                  className={cn(
+                    '-my-2 -mr-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-end rounded-[10px] px-2 text-[12px] font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]',
+                    isOut ? 'text-role-out/90' : 'text-brand-text',
+                  )}
+                >
+                  {isOut ? t('mode.toHome') : t('mode.toOut')}
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Right Primary Action */}
-          <div className="shrink-0">
-            {isOut ? (
-              <Button
-                variant="outing"
-                size="sm"
-                leadingIcon={<CoinsIcon size={15} />}
-                onClick={onOpenOutingForm}
-              >
-                {t('outing.log')}
-              </Button>
-            ) : canOrder ? (
-              <Link
-                to={`/meals/${meal.id}/order`}
-                className={cn(
-                  'inline-flex min-h-[var(--ctl-h-sm)] select-none items-center justify-center gap-1 rounded-full bg-brand ps-3.5 pe-2.5 text-xs font-semibold text-brand-fg shadow-[var(--sheen-top)]',
-                  'transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-brand-strong active:scale-[0.96]',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
-                )}
-              >
-                <span>{myOrderCount > 0 ? t('order.edit') : t('order.go')}</span>
-                <ChevronRightIcon size={15} />
-              </Link>
-            ) : null}
-          </div>
+          {/* Dedicated Single Primary Action Bar (Home Ordering OR Outing Edit Entry) */}
+          {isOut ? (
+            <Button
+              variant={meal.status === 'done' && hasOutingDetails ? 'secondary' : 'outing'}
+              size="md"
+              fullWidth
+              leadingIcon={<CoinsIcon size={16} />}
+              onClick={onOpenOutingForm}
+              className={
+                meal.status === 'done' && hasOutingDetails
+                  ? 'bg-canvas text-role-out hover:bg-canvas/85'
+                  : undefined
+              }
+            >
+              {t('outing.log')}
+            </Button>
+          ) : canOrder ? (
+            <Link
+              to={`/meals/${meal.id}/order`}
+              className={cn(
+                'flex min-h-[46px] w-full select-none items-center justify-center gap-1.5 rounded-full bg-action px-5 text-[15px] font-semibold text-action-fg',
+                'transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-action-hover active:scale-[0.98]',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+              )}
+            >
+              <span>{myOrderCount > 0 ? t('order.edit') : t('order.go')}</span>
+              <ChevronRightIcon size={16} strokeWidth={2.2} />
+            </Link>
+          ) : null}
         </div>
       </section>
 
@@ -265,7 +289,7 @@ export function MealModeCard({
               {t('common.cancel')}
             </Button>
             <Button
-              variant={isOut ? 'brand' : 'outing'}
+              variant={isOut ? 'primary' : 'outing'}
               onClick={handleConfirmSwitch}
             >
               {isOut ? t('mode.confirmHomeDo') : t('mode.confirmOutDo')}
@@ -273,18 +297,16 @@ export function MealModeCard({
           </div>
         }
       >
-        <div className="flex items-center gap-3 rounded-2xl border border-hairline bg-surface-muted/60 p-3.5 text-sm text-ink-body">
+        <div className="flex items-center gap-3.5 rounded-[18px] bg-surface-muted p-4 text-sm text-ink-body">
           <span
             className={cn(
-              'flex size-10 shrink-0 items-center justify-center rounded-xl border bg-surface',
-              isOut
-                ? 'border-brand-wash-border text-brand-text'
-                : 'border-[var(--role-out-border)] text-role-out',
+              'flex size-10 shrink-0 items-center justify-center rounded-[13px] bg-canvas',
+              isOut ? 'text-brand-text' : 'text-role-out',
             )}
           >
             {isOut ? <UtensilsIcon size={20} /> : <StoreIcon size={20} />}
           </span>
-          <p className="text-xs leading-relaxed text-ink-secondary">
+          <p className="text-[13px] leading-[1.6] text-ink-secondary">
             {isOut
               ? locale === 'zh'
                 ? '切回在家吃后，可继续使用菜单点菜、认领主厨和记录厨房分工。'

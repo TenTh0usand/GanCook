@@ -150,9 +150,11 @@ export default function StatsPage() {
                   : '展开全部角色'
             }
             onClick={toggleAllKinds}
-            className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+            className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
           >
-            <TuneGlyph />
+            <span className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted transition-colors hover:bg-surface-hover">
+              <TuneGlyph />
+            </span>
           </button>
         }
       />
@@ -175,7 +177,7 @@ export default function StatsPage() {
               aria-pressed={active}
               onClick={() => toggleKind(kind)}
               className={cn(
-                'inline-flex h-[40px] cursor-pointer select-none items-center justify-center gap-1.5 rounded-[22px] border px-3.5 text-[14px] font-medium transition-colors duration-150 active:scale-[0.97]',
+                'inline-flex min-h-[44px] min-w-[44px] cursor-pointer select-none items-center justify-center gap-1.5 rounded-full border px-3 sm:px-3.5 text-[14px] font-medium transition-colors duration-150 active:scale-[0.97]',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
                 active
                   ? cn('border-transparent', meta.bgClass, meta.fgClass)
@@ -243,7 +245,7 @@ export default function StatsPage() {
                       {locale === 'en' ? 'Me' : '我'}
                     </span>
                   )}
-                  <b className="ml-auto shrink-0 text-[22px] font-bold tracking-[-0.02em] text-ink">
+                  <b className="ml-auto shrink-0 text-[25px] font-bold tracking-[-0.03em] text-ink">
                     {visTotal}
                     <span className="ml-1 text-[13px] font-normal text-ink-muted">
                       {t('stats.unitTimes')}
@@ -251,7 +253,18 @@ export default function StatsPage() {
                   </b>
                 </div>
 
-                {/* Selected Role Heatmaps */}
+                {visTotal > 0 && visibleKinds.length > 1 && (
+                  <div className="mt-4 flex h-2 gap-1" aria-hidden="true">
+                    {visibleKinds.map((kind) => member.totals[kind] > 0 && (
+                      <span
+                        key={kind}
+                        className="rounded-full"
+                        style={{ flex: member.totals[kind], backgroundColor: ROLE_SOLID_VAR[kind] }}
+                      />
+                    ))}
+                  </div>
+                )}
+
                 <div className="lg:grid lg:grid-cols-2 lg:gap-x-10">
                   {visibleKinds.map((kind) => (
                     <Heatmap

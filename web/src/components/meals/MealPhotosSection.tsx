@@ -13,7 +13,6 @@ import {
   Avatar,
   Badge,
   Button,
-  Card,
   PhotoPickerPair,
   useToast,
 } from '@/components/ui';
@@ -59,6 +58,8 @@ export function MealPhotosSection({
   const [zoomed, setZoomed] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [brokenThumbIds, setBrokenThumbIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [brokenFullIds, setBrokenFullIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const lightboxRef = useRef<HTMLDialogElement>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -228,14 +229,14 @@ export function MealPhotosSection({
   };
 
   return (
-    <Card className="space-y-3.5">
+    <section className="space-y-4 border-t border-hairline pt-6">
       {/* Section Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
             {t('photo.title')}
           </h2>
-          <span className="rounded-full bg-surface-muted px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-ink-secondary">
+          <span className="text-[15px] font-medium tabular-nums text-ink-muted">
             {photos.length}/{MAX_MEAL_PHOTOS}
           </span>
         </div>
@@ -249,7 +250,7 @@ export function MealPhotosSection({
 
       {/* Live Upload Progress Pill */}
       {uploadProgress && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-brand-wash-border bg-brand-wash/75 px-3.5 py-2 text-xs font-semibold text-brand-wash-fg">
+        <div className="flex items-center gap-2.5 rounded-[16px] bg-brand-wash px-4 py-2.5 text-[13px] font-medium text-brand-wash-fg">
           <span
             aria-hidden="true"
             className="inline-block size-3.5 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin"
@@ -259,7 +260,7 @@ export function MealPhotosSection({
               ? t('photo.compressing')
               : t('common.submitting')}
           </span>
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums font-semibold">
             {uploadProgress.current}/{uploadProgress.total}
           </span>
         </div>
@@ -267,7 +268,7 @@ export function MealPhotosSection({
 
       {/* Failed Uploads Retry Bar */}
       {failedFiles.length > 0 && !uploadProgress && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--tone-danger-border)] bg-danger-bg px-3.5 py-2 text-xs text-danger">
+        <div className="flex items-center justify-between gap-2 rounded-[16px] bg-danger-bg px-4 py-2.5 text-[13px] text-danger">
           <span className="font-medium">
             {t('photo.err.NETWORK')} ({failedFiles.length})
           </span>
@@ -288,19 +289,19 @@ export function MealPhotosSection({
 
       {/* Fallback Hint when only review photos exist */}
       {usingReviewFallback && (
-        <p className="rounded-xl bg-surface-muted/70 px-3 py-2 text-xs text-ink-secondary">
+        <p className="text-[13px] text-ink-muted">
           {t('photo.fromReviews')}
         </p>
       )}
 
-      {/* 3-Column Crisp Photo Grid or Empty Placeholder */}
+      {/* 3-Column (4-col desktop) Crisp Photo Mosaic or Quiet Empty Placeholder */}
       {displayPhotos.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline-strong bg-surface-muted/35 px-4 py-8 text-center">
-          <CameraIcon size={24} className="mb-2 text-ink-subtle" />
-          <p className="text-xs font-medium text-ink-muted">{t('photo.empty')}</p>
+        <div className="flex flex-col items-center justify-center rounded-[18px] bg-surface-muted/65 px-4 py-8 text-center">
+          <CameraIcon size={24} className="mb-2 text-ink-muted opacity-75" />
+          <p className="text-[13px] text-ink-muted">{t('photo.empty')}</p>
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-3 gap-2.5 lg:grid-cols-4">
           {displayPhotos.map((photo, idx) => {
             const src = uploadUrl(photo.thumbPath) ?? uploadUrl(photo.path);
             const isCoverWinner = photo.id === coverPhotoId && photo.votes > 0;
@@ -314,26 +315,33 @@ export function MealPhotosSection({
                   setConfirmDeleteId(null);
                   setLightboxIdx(idx);
                 }}
-                className="group relative aspect-square cursor-pointer overflow-hidden rounded-xl bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+                className="group relative aspect-square cursor-pointer overflow-hidden rounded-[16px] bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
               >
-                {src && (
+                {src && !brokenThumbIds.has(photo.id) ? (
                   <img
                     src={src}
                     alt=""
                     loading="lazy"
-                    className="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 transition-transform duration-200 ease-[var(--ease-out)] group-hover:scale-[1.03] group-active:scale-[0.98] dark:outline-white/10"
+                    onError={() =>
+                      setBrokenThumbIds((prev) => new Set(prev).add(photo.id))
+                    }
+                    className="size-full object-cover transition-transform duration-300 ease-[var(--ease-out)] group-hover:scale-[1.035] group-active:scale-[0.98]"
                   />
+                ) : (
+                  <span className="flex size-full items-center justify-center text-ink-muted/70">
+                    <CameraIcon size={22} />
+                  </span>
                 )}
                 {isCoverWinner && (
                   <span
                     aria-hidden="true"
-                    className="absolute left-1.5 top-1.5 inline-flex size-6 items-center justify-center rounded-full bg-brand text-brand-fg shadow-sm"
+                    className="absolute left-2 top-2 inline-flex size-6 items-center justify-center rounded-full bg-[#fffefa]/92 text-[var(--gc-orange-light)] backdrop-blur-sm"
                   >
                     <CrownIcon size={13} strokeWidth={2.2} />
                   </span>
                 )}
                 {photo.votes > 0 && (
-                  <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-hero-dark/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-[var(--ink-on-dark)] backdrop-blur-sm">
+                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-0.5 rounded-full bg-hero-dark/70 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--ink-on-dark)] backdrop-blur-sm">
                     <HeartIcon size={10} />
                     {photo.votes}
                   </span>
@@ -398,14 +406,30 @@ export function MealPhotosSection({
                 onClick={() => setZoomed((z) => !z)}
                 className="flex max-h-full max-w-full cursor-zoom-in items-center justify-center focus-visible:outline-2 focus-visible:outline-brand"
               >
-                <img
-                  src={uploadUrl(activePhoto.path) ?? uploadUrl(activePhoto.thumbPath) ?? ''}
-                  alt=""
-                  className={cn(
-                    'max-h-[72dvh] max-w-full rounded-xl object-contain transition-transform duration-200 ease-[var(--ease-out)]',
-                    zoomed && 'scale-[1.65] cursor-zoom-out',
-                  )}
-                />
+                {(() => {
+                  const fullSrc = uploadUrl(activePhoto.path) ?? uploadUrl(activePhoto.thumbPath);
+                  if (!fullSrc || brokenFullIds.has(activePhoto.id)) {
+                    return (
+                      <div className="flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-white/8 px-8 py-12 text-[var(--ink-on-dark-muted)]">
+                        <CameraIcon size={32} />
+                        <span className="text-sm">{t('photo.err.BAD_FILE')}</span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <img
+                      src={fullSrc}
+                      alt=""
+                      onError={() =>
+                        setBrokenFullIds((prev) => new Set(prev).add(activePhoto.id))
+                      }
+                      className={cn(
+                        'max-h-[72dvh] max-w-full rounded-xl object-contain transition-transform duration-200 ease-[var(--ease-out)]',
+                        zoomed && 'scale-[1.65] cursor-zoom-out',
+                      )}
+                    />
+                  );
+                })()}
               </button>
 
               {displayPhotos.length > 1 && (
@@ -511,6 +535,6 @@ export function MealPhotosSection({
           </div>
         )}
       </dialog>
-    </Card>
+    </section>
   );
 }

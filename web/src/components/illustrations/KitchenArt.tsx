@@ -1,7 +1,7 @@
 import React from 'react';
 import { cn } from '@/lib/format';
 
-/** Minimal GanCook bowl brand mark (Desktop sidebar & quiet brand headers) */
+/** Minimal GanCook bowl brand mark (transparent rim gap works over photos, gradients & sidebars) */
 export function BowlMark({ className, size = 30 }: { className?: string; size?: number }) {
   return (
     <svg
@@ -11,13 +11,92 @@ export function BowlMark({ className, size = 30 }: { className?: string; size?: 
       aria-hidden="true"
       className={cn('shrink-0', className)}
     >
-      <circle cx="20" cy="16" r="11.5" fill="#ffa520" />
+      <path d="M8.54 15A11.5 11.5 0 0 1 31.46 15Z" fill="#ffa520" />
       <path
-        d="M2 17H38C37 26 30 33 20 33S3 26 2 17M13 33H27V36H13"
+        d="M2 17.2H38C37 26.2 30 33 20 33S3 26.2 2 17.2M13 33H27V36H13"
         fill="currentColor"
       />
-      <path d="M4 17h32" stroke="var(--bg-canvas)" strokeWidth="2.2" />
     </svg>
+  );
+}
+
+/** Editorial large tomato illustration for Desktop featured card (shots/05.png) */
+export function HeroTomatoArt({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={cn('shrink-0 select-none pointer-events-none', className)}
+      viewBox="0 0 240 240"
+      fill="none"
+    >
+      <g strokeLinejoin="round" strokeLinecap="round">
+        <path
+          d="M42 126C44 91 78 69 109 79C123 64 160 57 181 78C219 73 240 102 239 139C238 189 202 232 155 236C129 242 101 228 88 205C55 208 22 168 42 126Z"
+          fill="#f66634"
+        />
+        <path
+          d="M118 94Q83 128 92 163T140 233M157 96C192 98 215 161 179 211M165 86Q207 72 222 118"
+          stroke="#d74917"
+          strokeWidth="2.3"
+        />
+        <path
+          d="M111 175C103 145 113 121 129 111M56 129C56 110 70 96 88 92"
+          stroke="#ffc391"
+          strokeWidth="6"
+        />
+        <path
+          d="M116 80Q98 61 72 69Q84 54 105 58C99 37 103 24 111 18Q115 41 136 60Q160 37 187 55Q159 57 149 76Q183 71 192 94Q155 82 142 94Q153 108 140 133Q133 106 120 100Q99 119 81 118Q94 93 116 80"
+          fill="#465f3a"
+        />
+        <path d="M137 83Q126 55 148 19" stroke="#465f3a" strokeWidth="8" />
+        <path
+          d="M136 83L98 109M137 83Q112 57 108 42M137 83L174 87"
+          stroke="#a0b284"
+          strokeWidth="2.5"
+        />
+        <g fill="#ffc391">
+          <ellipse cx="113" cy="185" rx="1.6" ry="2.5" />
+          <ellipse cx="119" cy="178" rx="1.6" ry="2.5" />
+          <ellipse cx="119" cy="192" rx="1.6" ry="2.5" />
+          <ellipse cx="128" cy="183" rx="1.6" ry="2.5" />
+          <ellipse cx="69" cy="135" rx="1.6" ry="2.5" />
+          <ellipse cx="56" cy="140" rx="1.6" ry="2.5" />
+          <ellipse cx="63" cy="151" rx="1.6" ry="2.5" />
+          <ellipse cx="151" cy="139" rx="1.6" ry="2.5" />
+          <ellipse cx="153" cy="151" rx="1.6" ry="2.5" />
+          <ellipse cx="164" cy="143" rx="1.6" ry="2.5" />
+          <ellipse cx="168" cy="154" rx="1.6" ry="2.5" />
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+export function TomatoArt({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" className={className} viewBox="0 0 90 76" stroke="#863b21" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+      <path fill="#ff713b" d="M46 19c-21-16-45 14-28 35 19 24 53 17 59-4 5-19-10-34-31-31Z"/>
+      <path d="M52 23c15 9 15 32-1 42M41 22c-17 6-18 23-11 31" fill="none" stroke="#be4720"/>
+      <path fill="#4f723a" stroke="#2f542d" d="m45 20-10-9 12 5 8-11 2 3-6 9 16-1-13 6 3 9-11-8-12 5Z"/>
+      <path d="m23 26-4 6m14-1-3 4" stroke="#ffdeb7" strokeWidth="3"/>
+  </svg>
+  );
+}
+
+export function PepperArt({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" className={className} viewBox="0 0 160 130" fill="none" stroke="#282d1f" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round">
+      <ellipse cx="81" cy="109" rx="51" ry="5" fill="#d6d8a9" stroke="none"/>
+      <g transform="rotate(11 80 65)">
+      <path d="M36 56C58 16 94 19 103 48c15 47-40 66-75 63-8-1-12-6-3-9 23-6 38-26 11-46Z" fill="#74a147"/>
+      <path d="M70 33c17 1 26 16 10 36-4 8-11 12-17 18m11-48c-14 2-16 20-16 24M72 34l-20 3 22-11C77 8 94 8 104 14l-3 5q-20-7-20 11l15 16-16-10-6 14Z" fill="#346440"/>
+      <path d="M34 104c18-8 23-12 26-17" stroke="#f6f1c7" strokeWidth="3"/>
+      </g>
+      <path d="M78 101c13-3 24-21 22-34-4-23 32-21 33-4 6 35-27 47-55 42Z" fill="#e2b02d"/>
+      <path d="M112 51c4-9 17-10 20-7l-2 5c-9-3-13 3-14 7l9 5-10-2-5 7-1-8-7 0Z" fill="#487142"/>
+      <path d="M121 77q-5 12-14 16" stroke="#fff8cc" strokeWidth="3"/>
+      <path d="M32 21v12m-6-6h12m95 66v15m-7-8h13" stroke="#9f7430"/>
+  </svg>
   );
 }
 
