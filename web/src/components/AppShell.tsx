@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { m, useReducedMotion } from 'motion/react';
 import {
+  CalendarIcon,
   ChartBarBigIcon,
   ChevronLeftIcon,
-  ClipboardListIcon,
   HouseIcon,
   ShoppingBasketIcon,
   UserRoundIcon,
@@ -12,11 +12,14 @@ import {
   type AnimatedIconHandle,
   type AnimatedIconProps,
 } from '@/components/icons';
+import { BowlMark } from '@/components/illustrations/KitchenArt';
+import { Avatar } from '@/components/ui/Avatar';
+import { useApp } from '@/context/AppContext';
 import { cn } from '@/lib/format';
 import { SPRINGS } from '@/lib/motion';
 import { useT } from '@/i18n';
 
-interface DockTab {
+interface NavTab {
   to: string;
   labelKey: string;
   Icon: React.ForwardRefExoticComponent<
@@ -25,7 +28,7 @@ interface DockTab {
   match: (pathname: string) => boolean;
 }
 
-const DOCK_TABS: readonly DockTab[] = [
+const NAV_TABS: readonly NavTab[] = [
   {
     to: '/home',
     labelKey: 'nav.home',
@@ -35,7 +38,7 @@ const DOCK_TABS: readonly DockTab[] = [
   {
     to: '/meals',
     labelKey: 'nav.meals',
-    Icon: ClipboardListIcon,
+    Icon: CalendarIcon,
     match: (p) => p === '/meals' || p.startsWith('/meals/'),
   },
   {
@@ -84,59 +87,101 @@ function DockItem({
   active,
   label,
 }: {
-  tab: DockTab;
+  tab: NavTab;
   active: boolean;
   label: string;
 }) {
-  const iconRef = useRef<AnimatedIconHandle>(null);
-  const prevActive = useRef(active);
   const reduce = useReducedMotion();
-
-  useEffect(() => {
-    if (active && !prevActive.current) {
-      iconRef.current?.startAnimation();
-    }
-    prevActive.current = active;
-  }, [active]);
-
   const { Icon } = tab;
 
   return (
     <Link
       to={tab.to}
       aria-current={active ? 'page' : undefined}
-      onClick={() => iconRef.current?.startAnimation()}
       className={cn(
-        'relative flex h-12 min-w-[50px] flex-1 select-none flex-col items-center justify-center gap-0.5 rounded-full',
-        'transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.95]',
+        'relative flex h-[56px] min-w-0 flex-1 select-none flex-col items-center justify-center gap-[2px] rounded-[40px]',
+        'transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-        active ? 'text-ink' : 'text-ink-muted hover:text-ink-secondary',
+        active ? 'text-brand-text' : 'text-ink-muted hover:text-ink',
       )}
     >
       {active && (
         <m.span
           layoutId="dock-active-pill"
           transition={reduce ? { duration: 0 } : SPRINGS.gentle}
-          className="absolute inset-0 rounded-full bg-surface shadow-[var(--shadow-elev-1)]"
+          className="absolute inset-0 rounded-[40px] bg-brand-wash"
         />
       )}
-      <span
-        className={cn(
-          'relative z-10 flex items-center justify-center',
-          active && 'text-brand-text',
-        )}
-      >
-        <Icon ref={iconRef} size={20} strokeWidth={active ? 1.95 : 1.75} duotone={active} />
+      <span className="relative z-10 flex items-center justify-center">
+        <Icon size={22} strokeWidth={active ? 2.1 : 1.75} />
       </span>
       <span
         className={cn(
-          'relative z-10 text-[11px] leading-none',
-          active ? 'font-semibold text-ink' : 'font-medium',
+          'relative z-10 text-[11.5px] leading-[15px]',
+          active ? 'font-bold' : 'font-medium',
         )}
       >
         {label}
       </span>
     </Link>
+  );
+}
+
+function DesktopSidebar() {
+  const location = useLocation();
+  const t = useT();
+  const { user, familyName } = useApp();
+
+  return (
+    <aside
+      aria-label="Primary sidebar navigation"
+      className="fixed inset-y-0 start-0 z-30 hidden w-[var(--sidebar-w)] flex-col border-r border-hairline bg-sidebar px-[18px] pt-8 pb-6 lg:flex"
+    >
+      <Link
+        to="/home"
+        className="mx-3 mb-10 inline-flex items-center gap-2.5 text-[22px] font-bold tracking-[-0.04em] text-ink"
+      >
+        <BowlMark size={30} />
+        <span className="truncate">{familyName || 'GanCook'}</span>
+      </Link>
+
+      <nav className="grid gap-1.5">
+        {NAV_TABS.map((tab) => {
+          const active = tab.match(location.pathname);
+          const { Icon } = tab;
+          return (
+            <Link
+              key={tab.to}
+              to={tab.to}
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'flex h-[46px] items-center gap-3.5 rounded-[13px] px-4 text-[16px] transition-colors duration-150',
+                'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                active
+                  ? 'bg-sidebar-active font-semibold text-ink'
+                  : 'font-normal text-ink-muted hover:bg-surface-hover/60 hover:text-ink',
+              )}
+            >
+              <Icon size={20} strokeWidth={active ? 2.05 : 1.75} />
+              <span>{t(tab.labelKey)}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      {user && (
+        <Link
+          to="/me"
+          className="mt-auto flex h-[46px] items-center gap-3 rounded-[13px] px-3 text-[15px] font-medium text-ink transition-colors duration-150 hover:bg-surface-hover/60"
+        >
+          <Avatar name={user.name} avatarPath={user.avatarPath} size="md" className="size-[34px] text-[13px]" />
+          <span className="min-w-0 flex-1 truncate">{user.name}</span>
+          <span className="text-ink-muted" aria-hidden="true">
+            ···
+          </span>
+        </Link>
+      )}
+    </aside>
   );
 }
 
@@ -148,31 +193,40 @@ export function AppShell() {
 
   return (
     <div className="min-h-dvh bg-canvas text-ink">
+      {!hideDock && <DesktopSidebar />}
+
       <main
         className="gc-shell"
         data-wide={wide ? 'true' : undefined}
         data-dock={hideDock ? 'hidden' : 'visible'}
+        data-sidebar={!hideDock ? 'true' : undefined}
       >
         <Outlet />
       </main>
 
       {!hideDock && (
-        <nav
-          aria-label="Primary navigation"
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3"
-          style={{ paddingBottom: 'max(12px, calc(var(--safe-b) + 8px))' }}
-        >
-          <div className="pointer-events-auto flex w-full max-w-[432px] items-center gap-0.5 rounded-full bg-[var(--bg-glass)] p-1.5 backdrop-blur-xl backdrop-saturate-150 shadow-[var(--shadow-dock)]">
-            {DOCK_TABS.map((tab) => (
-              <DockItem
-                key={tab.to}
-                tab={tab}
-                active={tab.match(location.pathname)}
-                label={t(tab.labelKey)}
-              />
-            ))}
-          </div>
-        </nav>
+        <>
+          <div
+            aria-hidden="true"
+            className="gc-bottom-fade pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[116px] lg:hidden"
+          />
+          <nav
+            aria-label="Primary navigation"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-[13px] lg:hidden"
+            style={{ paddingBottom: 'max(18px, calc(var(--safe-b) + 12px))' }}
+          >
+            <div className="gc-glass-bar pointer-events-auto flex h-[66px] w-full max-w-[404px] items-center rounded-[50px] p-[5px]">
+              {NAV_TABS.map((tab) => (
+                <DockItem
+                  key={tab.to}
+                  tab={tab}
+                  active={tab.match(location.pathname)}
+                  label={t(tab.labelKey)}
+                />
+              ))}
+            </div>
+          </nav>
+        </>
       )}
     </div>
   );
@@ -196,36 +250,60 @@ export function PageHeader({
   const navigate = useNavigate();
   const t = useT();
 
-  return (
-    <header className={cn('mb-4 flex items-center justify-between gap-3 pt-1', className)}>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {backTo !== undefined && (
+  if (backTo !== undefined) {
+    return (
+      <header className={cn('mb-4 flex min-h-[60px] items-center justify-between gap-3 pt-1', className)}>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <button
             type="button"
             aria-label={t('common.back')}
             onClick={() =>
               typeof backTo === 'number' ? navigate(backTo) : navigate(backTo)
             }
-            className="relative -ms-1.5 inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-ink active:scale-[0.95] after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2"
+            className="relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
           >
-            <ChevronLeftIcon size={22} />
+            <ChevronLeftIcon size={21} strokeWidth={2} />
           </button>
-        )}
-        <div className="min-w-0">
-          <h1
-            tabIndex={-1}
-            className="truncate text-[24px] font-bold leading-[30px] tracking-[-0.02em] text-ink outline-none"
-          >
-            {title}
-          </h1>
-          {subtitle && (
-            <p className="mt-0.5 truncate text-xs font-medium text-ink-muted">
-              {subtitle}
-            </p>
-          )}
+          <div className="min-w-0">
+            <h1
+              tabIndex={-1}
+              className="truncate text-[21px] font-bold leading-[27px] tracking-[-0.02em] text-ink outline-none"
+            >
+              {title}
+            </h1>
+            {subtitle && (
+              <p className="mt-0.5 truncate text-[13px] leading-[18px] text-ink-muted">
+                {subtitle}
+              </p>
+            )}
+          </div>
         </div>
+        {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
+      </header>
+    );
+  }
+
+  return (
+    <header
+      className={cn(
+        'mb-3 flex min-h-[68px] items-center justify-between gap-3 lg:mb-5 lg:min-h-[60px]',
+        className,
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-baseline gap-3">
+        <h1
+          tabIndex={-1}
+          className="shrink-0 text-[34px] font-bold leading-[42px] tracking-[-0.03em] text-ink outline-none lg:text-[32px]"
+        >
+          {title}
+        </h1>
+        {subtitle && (
+          <div className="min-w-0 truncate text-[14px] leading-[20px] text-ink-muted">
+            {subtitle}
+          </div>
+        )}
       </div>
-      {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
+      {right && <div className="flex shrink-0 items-center gap-2.5">{right}</div>}
     </header>
   );
 }

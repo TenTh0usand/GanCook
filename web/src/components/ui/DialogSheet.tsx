@@ -17,12 +17,8 @@ export interface DialogSheetProps {
 }
 
 /**
- * Native <dialog> responsive Bottom Sheet (mobile) / Centered Modal (desktop >=640px).
- * Follows Modern Web Guidance:
- * - Opened via showModal() (top-layer, inert backdrop, Esc & Android back, focus restoration)
- * - No redundant role="dialog" or aria-modal="true"
- * - overscroll-behavior: contain on dialog:modal and dialog::backdrop (no body overflow lock!)
- * - Light-dismiss backdrop click with pointer-rect fallback for browsers without closedby="any"
+ * Native <dialog> Bottom Sheet (mobile 32px top radius) / Centered Modal (desktop >=640px).
+ * Matches AGENT-DESIGN.md & shots/04.png + shots/06.png: solid surface, grab handle, dimmed veil.
  */
 export function DialogSheet({
   open,
@@ -108,7 +104,6 @@ export function DialogSheet({
     }
   };
 
-  // Set HTML closedby attribute safely without TS version complaints
   const closedByProps = {
     closedby: dismissible ? 'any' : 'none',
   } as Record<string, string>;
@@ -127,29 +122,31 @@ export function DialogSheet({
     >
       <div
         className={cn(
-          'gc-sheet flex max-h-[90dvh] sm:max-h-[84dvh] w-full flex-col overflow-hidden',
-          'rounded-t-[24px] sm:rounded-[20px] border border-transparent bg-surface-elevated shadow-[var(--shadow-sheet)]',
+          'flex max-h-[90dvh] sm:max-h-[84dvh] w-full flex-col overflow-hidden',
+          'rounded-t-[32px] sm:rounded-[24px] bg-surface-elevated shadow-[var(--shadow-sheet)]',
           className,
         )}
       >
-        {/* Mobile grab handle */}
-        <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-hairline-strong" />
+        {/* Mobile grab handle (38px x 5px per design/style.css) */}
+        <div className="flex justify-center pt-2 pb-1 sm:hidden" aria-hidden="true">
+          <span className="h-[5px] w-[38px] rounded-full bg-hairline-strong" />
         </div>
 
         {(title || showCloseButton) && (
-          <div className="flex items-start justify-between gap-3 border-b border-hairline-soft px-5 pt-3 pb-3.5 sm:pt-4">
+          <div className="flex items-center justify-between gap-3 px-6 pt-3 pb-2 sm:pt-5">
             <div className="min-w-0 flex-1">
               {title && (
                 <h2
                   id={titleId}
-                  className="text-[17px] font-semibold leading-6 tracking-[-0.015em] text-ink"
+                  tabIndex={-1}
+                  autoFocus
+                  className="text-[21px] font-bold leading-[28px] tracking-[-0.02em] text-ink outline-none"
                 >
                   {title}
                 </h2>
               )}
               {description && (
-                <p id={descId} className="mt-0.5 text-xs leading-4 text-ink-muted">
+                <p id={descId} className="mt-0.5 text-[13px] leading-[19px] text-ink-muted">
                   {description}
                 </p>
               )}
@@ -159,24 +156,24 @@ export function DialogSheet({
                 type="button"
                 onClick={onClose}
                 aria-label={t('common.close')}
-                className="relative -me-1 -mt-0.5 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-ink after:absolute after:left-1/2 after:top-1/2 after:size-11 after:-translate-x-1/2 after:-translate-y-1/2"
+                className="relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
               >
-                <XIcon size={18} />
+                <XIcon size={18} strokeWidth={2} />
               </button>
             )}
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-3">
           {children}
         </div>
 
         {footer ? (
-          <div className="border-t border-hairline-soft bg-surface-elevated px-5 pt-3 pb-[calc(var(--safe-b)+14px)] sm:pb-4">
+          <div className="bg-surface-elevated px-6 pt-3 pb-[calc(var(--safe-b)+22px)] sm:pb-5">
             {footer}
           </div>
         ) : (
-          <div className="h-[calc(var(--safe-b)+4px)] shrink-0 sm:hidden" aria-hidden="true" />
+          <div className="h-[calc(var(--safe-b)+14px)] shrink-0 sm:hidden" aria-hidden="true" />
         )}
       </div>
     </dialog>

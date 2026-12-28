@@ -3,14 +3,19 @@ import { cn } from '@/lib/format';
 
 export interface EmptyStateProps {
   icon?: React.ReactNode;
+  illustration?: React.ReactNode;
   title: React.ReactNode;
   description?: React.ReactNode;
   action?: React.ReactNode;
   className?: string;
 }
 
+/**
+ * Clean, cardless empty state (no dashed border box — AGENT-DESIGN.md & shots/03.png).
+ */
 export function EmptyState({
   icon,
+  illustration,
   title,
   description,
   action,
@@ -19,24 +24,26 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center rounded-[20px] border border-dashed border-hairline-strong bg-surface/60 px-6 py-10 text-center',
+        'flex flex-col items-center justify-center px-4 py-12 text-center',
         className,
       )}
     >
-      {icon && (
-        <div className="mb-3.5 inline-flex rounded-[18px] bg-surface-muted/70 p-1.5 ring-1 ring-hairline">
-          <div className="flex size-11 items-center justify-center rounded-[13px] border border-hairline bg-surface text-ink-secondary shadow-[var(--sheen-top),var(--shadow-elev-1)]">
-            {icon}
-          </div>
+      {illustration ? (
+        <div className="mb-3.5">{illustration}</div>
+      ) : icon ? (
+        <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-surface-muted text-ink-muted">
+          {icon}
         </div>
-      )}
-      <h3 className="text-balance text-[16px] font-semibold text-ink">{title}</h3>
+      ) : null}
+      <h2 className="text-balance text-[21px] font-bold leading-[28px] tracking-[-0.02em] text-ink">
+        {title}
+      </h2>
       {description && (
-        <p className="mt-1.5 max-w-xs text-balance text-sm leading-relaxed text-ink-muted">
+        <p className="mt-2 max-w-[280px] text-balance text-[14px] leading-[21px] text-ink-muted">
           {description}
         </p>
       )}
-      {action && <div className="mt-4">{action}</div>}
+      {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }

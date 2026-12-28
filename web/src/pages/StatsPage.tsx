@@ -1,34 +1,39 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { m, useReducedMotion } from 'motion/react';
 import { PageHeader } from '@/components/AppShell';
-import {
-  ChartBarBigIcon,
-  ChefHatIcon,
-  DropletsIcon,
-  FlameIcon,
-  ShoppingBasketIcon,
-  UserRoundIcon,
-  UtensilsIcon,
-} from '@/components/icons';
+import { ChartBarBigIcon } from '@/components/icons';
 import {
   Avatar,
-  Badge,
   Button,
-  Card,
-  CardSkeleton,
   EmptyState,
   Heatmap,
+  Skeleton,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/format';
-import { DURATIONS, EASINGS } from '@/lib/motion';
 import { ROLE_KINDS, ROLE_META } from '@/lib/roles';
 import type { MemberStatsItem, RoleKind, StatsData } from '@/lib/types';
 
 const STORAGE_KEY = 'gancook.stats.visibleKinds';
 const DEFAULT_KINDS: RoleKind[] = ['cook', 'order'];
+
+function TuneGlyph() {
+  return (
+    <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
+      <circle cx="9" cy="7" r="2.7" />
+      <circle cx="15" cy="17" r="2.7" />
+    </svg>
+  );
+}
+
+const ROLE_SOLID_VAR: Record<RoleKind, string> = {
+  prep: 'var(--role-prep-solid)',
+  cook: 'var(--role-cook-solid)',
+  order: 'var(--role-order-solid)',
+  clean: 'var(--role-clean-solid)',
+};
 
 function readStoredVisibleKinds(): RoleKind[] {
   try {
@@ -57,19 +62,6 @@ function saveVisibleKinds(kinds: RoleKind[]): void {
   }
 }
 
-function RoleIcon({ kind, size = 14 }: { kind: RoleKind; size?: number }) {
-  switch (kind) {
-    case 'prep':
-      return <ShoppingBasketIcon size={size} />;
-    case 'cook':
-      return <ChefHatIcon size={size} />;
-    case 'order':
-      return <UtensilsIcon size={size} />;
-    case 'clean':
-      return <DropletsIcon size={size} />;
-  }
-}
-
 function visibleTotalFor(member: MemberStatsItem, kinds: ReadonlyArray<RoleKind>): number {
   let total = 0;
   for (const k of kinds) {
@@ -81,7 +73,6 @@ function visibleTotalFor(member: MemberStatsItem, kinds: ReadonlyArray<RoleKind>
 export default function StatsPage() {
   const { user } = useApp();
   const { locale, t } = useI18n();
-  const reduceMotion = useReducedMotion();
 
   const [data, setData] = useState<StatsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -108,16 +99,20 @@ export default function StatsPage() {
   const toggleKind = (kind: RoleKind) => {
     setVisibleKinds((prev) => {
       const has = prev.includes(kind);
-      if (has && prev.length <= 1) {
-        // Always keep at least one role visible
-        return prev;
-      }
+      if (has && prev.length <= 1) return prev;
       const next = has
         ? prev.filter((k) => k !== kind)
         : ROLE_KINDS.filter((k) => prev.includes(k) || k === kind);
       saveVisibleKinds(next);
       return next;
     });
+  };
+
+  const toggleAllKinds = () => {
+    const allSelected = visibleKinds.length === ROLE_KINDS.length;
+    const next = allSelected ? DEFAULT_KINDS : [...ROLE_KINDS];
+    setVisibleKinds(next);
+    saveVisibleKinds(next);
   };
 
   const sortedMembers = useMemo(() => {
@@ -130,101 +125,81 @@ export default function StatsPage() {
     });
   }, [data, visibleKinds]);
 
-  const hasAnyContribution = useMemo(
-    () => (data?.members ?? []).some((m) => m.totals.all > 0),
-    [data],
-  );
-
-  const familyMetrics = useMemo(() => {
-    const members = data?.members ?? [];
-    let visibleSum = 0;
-    let activeMembers = 0;
-    let bestStreak = 0;
-    for (const member of members) {
-      visibleSum += visibleTotalFor(member, visibleKinds);
-      if (member.totals.all > 0) activeMembers += 1;
-      if (member.streak > bestStreak) bestStreak = member.streak;
-    }
-    return {
-      visibleSum,
-      activeMembers,
-      totalMembers: members.length,
-      bestStreak,
-    };
-  }, [data, visibleKinds]);
+  const weeksSubtitle = data
+    ? locale === 'en'
+      ? `Last ${data.weeks} weeks`
+      : `近 ${data.weeks} 周`
+    : undefined;
 
   return (
-    <div className="space-y-5">
+    <div>
+      {/* Header: 统计 近 18 周  [tune] (shots/02.png right) */}
       <PageHeader
         title={t('stats.title')}
-        subtitle={t('stats.sub')}
+        subtitle={weeksSubtitle}
         right={
-          data ? (
-            <Badge tone="neutral" size="sm" className="font-mono tabular-nums">
-              {locale === 'zh' ? `近 ${data.weeks} 周` : `${data.weeks}W`}
-            </Badge>
-          ) : undefined
+          <button
+            type="button"
+            aria-label={
+              visibleKinds.length === ROLE_KINDS.length
+                ? locale === 'en'
+                  ? 'Reset roles'
+                  : '恢复默认角色'
+                : locale === 'en'
+                  ? 'Show all roles'
+                  : '展开全部角色'
+            }
+            onClick={toggleAllKinds}
+            className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+          >
+            <TuneGlyph />
+          </button>
         }
       />
 
-      {/* 4-Role Filter Legend & Toggle Bar */}
-      <section className="space-y-2">
-        <div className="flex items-center gap-2.5 px-0.5">
-          <span className="shrink-0 text-xs font-semibold tracking-[0.01em] text-ink-secondary">
-            {locale === 'zh' ? '贡献角色筛选' : 'Role filter'}
-          </span>
-          <div className="h-px flex-1 bg-hairline-soft" aria-hidden="true" />
-          <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
-            {visibleKinds.length}/{ROLE_KINDS.length}
-          </span>
-        </div>
+      {/* 4 Role Filter Pills: Unselected = neutral paper + hairline + gray dot; Selected = role tint + role dot */}
+      <div
+        role="group"
+        aria-label={t('stats.title')}
+        className="flex items-center justify-between gap-2 lg:justify-start lg:gap-2.5"
+      >
+        {ROLE_KINDS.map((kind) => {
+          const meta = ROLE_META[kind];
+          const active = visibleKinds.includes(kind);
+          const label = locale === 'en' ? t(meta.shortKey) : t(meta.labelKey);
 
-        <div
-          role="group"
-          aria-label={t('stats.title')}
-          className="grid grid-cols-4 gap-1.5 sm:gap-2"
-        >
-          {ROLE_KINDS.map((kind) => {
-            const meta = ROLE_META[kind];
-            const active = visibleKinds.includes(kind);
-            const label =
-              locale === 'en' ? t(meta.shortKey) : t(meta.labelKey);
-            return (
-              <button
-                key={kind}
-                type="button"
-                aria-pressed={active}
-                onClick={() => toggleKind(kind)}
-                className={cn(
-                  'gc-lift inline-flex min-h-[42px] cursor-pointer select-none items-center justify-center gap-1 sm:gap-1.5 rounded-full border px-1.5 sm:px-3 text-[11px] sm:text-xs font-semibold',
-                  'transition-[background-color,border-color,color,opacity,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
-                  active
-                    ? cn(
-                        meta.bgClass,
-                        meta.borderClass,
-                        meta.fgClass,
-                        'shadow-[var(--sheen-top)]',
-                      )
-                    : 'border-hairline bg-surface text-ink-muted hover:border-hairline-strong hover:text-ink-secondary',
-                )}
-              >
-                <RoleIcon kind={kind} size={14} />
-                <span className="truncate">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-        <p className="px-0.5 text-[11px] text-ink-muted">
-          {t('stats.filterHint')}
-        </p>
-      </section>
+          return (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={active}
+              onClick={() => toggleKind(kind)}
+              className={cn(
+                'inline-flex h-[40px] cursor-pointer select-none items-center justify-center gap-1.5 rounded-[22px] border px-3.5 text-[14px] font-medium transition-colors duration-150 active:scale-[0.97]',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+                active
+                  ? cn('border-transparent', meta.bgClass, meta.fgClass)
+                  : 'border-hairline bg-canvas text-ink hover:bg-surface-muted',
+              )}
+            >
+              <i
+                aria-hidden="true"
+                className="inline-block size-[7px] rounded-full"
+                style={{
+                  backgroundColor: active ? ROLE_SOLID_VAR[kind] : '#bdbdbc',
+                }}
+              />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-      {/* Member Cards + 18-Week Heatmaps */}
+      {/* Cardless Member Sections + 18-Week Equal-Spaced Heatmaps */}
       {loading ? (
-        <div className="space-y-3">
-          <CardSkeleton rows={3} />
-          <CardSkeleton rows={3} />
+        <div className="mt-7 space-y-6">
+          <Skeleton className="h-[168px] w-full rounded-[16px]" />
+          <Skeleton className="h-[168px] w-full rounded-[16px]" />
         </div>
       ) : error || !data ? (
         <EmptyState
@@ -235,216 +210,63 @@ export default function StatsPage() {
             </Button>
           }
         />
-      ) : !hasAnyContribution ? (
+      ) : sortedMembers.length === 0 ? (
         <EmptyState
-          icon={<ChartBarBigIcon size={22} duotone />}
+          icon={<ChartBarBigIcon size={24} />}
           title={t('wall.emptyTitle')}
           description={t('stats.emptyDesc')}
         />
       ) : (
-        <div className="space-y-5">
-          {/* Family Summary Metric Strip (Top-Sheen Elevation + tabular-nums Hierarchy) */}
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            <Card
-              padding="sm"
-              className="space-y-1.5 shadow-[var(--sheen-top),var(--shadow-elev-1)]"
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-[11px] font-semibold text-ink-muted">
-                  {locale === 'zh' ? '筛选总计' : 'Selected'}
-                </span>
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] border border-brand-wash-border bg-brand-wash text-brand-text shadow-[var(--sheen-top)]">
-                  <ChartBarBigIcon size={14} duotone />
-                </span>
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="font-mono text-[22px] font-bold leading-none tracking-[-0.02em] tabular-nums text-ink">
-                  {familyMetrics.visibleSum}
-                </span>
-                <span className="text-[11px] font-medium text-ink-muted">
-                  {t('stats.unitTimes')}
-                </span>
-              </div>
-            </Card>
+        <div className="divide-y divide-hairline">
+          {sortedMembers.map((member, idx) => {
+            const visTotal = visibleTotalFor(member, visibleKinds);
+            const isMe = member.user.id === user?.id;
 
-            <Card
-              padding="sm"
-              className="space-y-1.5 shadow-[var(--sheen-top),var(--shadow-elev-1)]"
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-[11px] font-semibold text-ink-muted">
-                  {locale === 'zh' ? '参与家人' : 'Active'}
-                </span>
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] border border-[var(--role-cook-border)] bg-role-cook-bg text-role-cook shadow-[var(--sheen-top)]">
-                  <UserRoundIcon size={14} duotone />
-                </span>
-              </div>
-              <div className="flex items-baseline gap-1 font-mono tabular-nums">
-                <span className="text-[22px] font-bold leading-none tracking-[-0.02em] text-ink">
-                  {familyMetrics.activeMembers}
-                </span>
-                <span className="text-xs font-medium text-ink-muted">
-                  /{familyMetrics.totalMembers}
-                </span>
-              </div>
-            </Card>
+            return (
+              <section
+                key={member.user.id}
+                className={cn(idx === 0 ? 'pt-[30px] pb-[26px]' : 'py-[26px]')}
+              >
+                {/* Member Header: Avatar + Name (+ Me) on left, Ink Total on right */}
+                <div className="flex items-center gap-[10px]">
+                  <Avatar
+                    name={member.user.name}
+                    avatarPath={member.user.avatarPath}
+                    size="md"
+                    className="size-[40px] text-[16px]"
+                  />
+                  <h2 className="truncate text-[18px] font-bold leading-[24px] tracking-[-0.02em] text-ink">
+                    {member.user.name}
+                  </h2>
+                  {isMe && (
+                    <span className="text-[13px] text-ink-muted">
+                      {locale === 'en' ? 'Me' : '我'}
+                    </span>
+                  )}
+                  <b className="ml-auto shrink-0 text-[22px] font-bold tracking-[-0.02em] text-ink">
+                    {visTotal}
+                    <span className="ml-1 text-[13px] font-normal text-ink-muted">
+                      {t('stats.unitTimes')}
+                    </span>
+                  </b>
+                </div>
 
-            <Card
-              padding="sm"
-              className="space-y-1.5 shadow-[var(--sheen-top),var(--shadow-elev-1)]"
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-[11px] font-semibold text-ink-muted">
-                  {locale === 'zh' ? '最长连续' : 'Top streak'}
-                </span>
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] border border-[var(--role-prep-border)] bg-role-prep-bg text-role-prep shadow-[var(--sheen-top)]">
-                  <FlameIcon size={14} duotone />
-                </span>
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="font-mono text-[22px] font-bold leading-none tracking-[-0.02em] tabular-nums text-ink">
-                  {familyMetrics.bestStreak}
-                </span>
-                <span className="text-[11px] font-medium text-ink-muted">
-                  {locale === 'zh' ? '天' : 'd'}
-                </span>
-              </div>
-            </Card>
-          </div>
-
-          {/* Editorial Section Header for Member Heatmaps */}
-          <section className="space-y-3.5">
-            <div className="flex items-center gap-2.5 px-0.5">
-              <h2 className="shrink-0 text-xs font-semibold tracking-[0.01em] text-ink-secondary">
-                {locale === 'zh' ? '家庭成员贡献墙' : 'Family contribution wall'}
-              </h2>
-              <div className="h-px flex-1 bg-hairline-soft" aria-hidden="true" />
-              <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-ink-muted">
-                {sortedMembers.length}
-              </span>
-            </div>
-
-            <div className="space-y-3.5">
-              {sortedMembers.map((member, idx) => {
-                const visTotal = visibleTotalFor(member, visibleKinds);
-                const isMe = member.user.id === user?.id;
-
-                return (
-                  <m.div
-                    key={member.user.id}
-                    initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: DURATIONS.fast,
-                      delay: Math.min(idx * 0.04, 0.16),
-                      ease: EASINGS.out,
-                    }}
-                  >
-                    <Card
-                      padding="md"
-                      className="space-y-3.5 shadow-[var(--sheen-top),var(--shadow-elev-1)]"
-                    >
-                      {/* Member Header: Avatar + Name + Streak + Visible Total */}
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Avatar
-                            name={member.user.name}
-                            avatarPath={member.user.avatarPath}
-                            size="md"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <h3 className="truncate text-[16px] font-semibold text-ink">
-                                {member.user.name}
-                              </h3>
-                              {isMe && (
-                                <span className="shrink-0 text-xs font-medium text-ink-muted">
-                                  {t('members.me')}
-                                </span>
-                              )}
-                            </div>
-                            {member.streak > 0 && (
-                              <div className="mt-0.5">
-                                <Badge
-                                  tone="brand"
-                                  size="xs"
-                                  icon={<FlameIcon size={11} />}
-                                  className="font-mono tabular-nums"
-                                >
-                                  {t('wall.streak', { n: member.streak })}
-                                </Badge>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="shrink-0 text-end">
-                          <span className="block font-mono text-[24px] font-bold leading-none tracking-[-0.02em] tabular-nums text-ink">
-                            {visTotal}
-                          </span>
-                          <span className="text-[11px] font-medium text-ink-muted">
-                            {t('stats.unitTimes')}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* 4-Color Tabular Role Count Pills */}
-                      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                        {ROLE_KINDS.map((kind) => {
-                          const meta = ROLE_META[kind];
-                          const active = visibleKinds.includes(kind);
-                          const count = member.totals[kind];
-                          const label =
-                            locale === 'en'
-                              ? t(meta.shortKey)
-                              : t(meta.labelKey);
-                          return (
-                            <button
-                              key={kind}
-                              type="button"
-                              onClick={() => toggleKind(kind)}
-                              className={cn(
-                                'flex flex-col items-center justify-center rounded-xl border px-2 py-2 shadow-[var(--sheen-top)] transition-[opacity,transform] duration-150 cursor-pointer active:scale-[0.96]',
-                                meta.bgClass,
-                                meta.borderClass,
-                                meta.fgClass,
-                                !active && 'opacity-38',
-                              )}
-                            >
-                              <span className="font-mono text-sm sm:text-base font-bold leading-tight tabular-nums">
-                                {count}
-                              </span>
-                              <span className="mt-0.5 text-[10px] sm:text-[11px] font-semibold leading-tight">
-                                {label}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Dynamic 18-Week Heatmaps for Active Roles */}
-                      <div className="space-y-3.5 border-t border-hairline-soft pt-3.5">
-                        {visibleKinds.map((kind) => (
-                          <Heatmap
-                            key={kind}
-                            role={kind}
-                            today={data.today}
-                            weeks={data.weeks}
-                            days={member.days}
-                          />
-                        ))}
-                      </div>
-                    </Card>
-                  </m.div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Legend Note */}
-          <p className="rounded-2xl border border-hairline-soft bg-surface/60 px-3.5 py-2.5 text-xs leading-relaxed text-ink-muted">
-            {t('stats.legendNote')}
-          </p>
+                {/* Selected Role Heatmaps */}
+                <div className="lg:grid lg:grid-cols-2 lg:gap-x-10">
+                  {visibleKinds.map((kind) => (
+                    <Heatmap
+                      key={kind}
+                      role={kind}
+                      today={data.today}
+                      weeks={data.weeks}
+                      days={member.days}
+                      totalCount={member.totals[kind]}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
     </div>

@@ -38,8 +38,8 @@ export function Segmented<T extends string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex items-center rounded-full bg-surface-muted p-1',
-        size === 'sm' ? 'h-[var(--ctl-h-sm)]' : 'h-[var(--ctl-h-md)]',
+        'inline-flex items-center rounded-[15px] bg-surface-muted p-1',
+        size === 'sm' ? 'h-[38px]' : 'h-[42px]',
         fullWidth && 'w-full',
         className,
       )}
@@ -55,9 +55,9 @@ export function Segmented<T extends string>({
             aria-selected={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'relative flex h-full flex-1 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full px-3',
-              size === 'sm' ? 'text-xs' : 'text-sm',
-              'font-medium text-ink-secondary transition-colors duration-150 ease-[var(--ease-out)]',
+              'relative flex h-full flex-1 cursor-pointer select-none items-center justify-center gap-1.5 rounded-[12px] px-3',
+              size === 'sm' ? 'text-[13px]' : 'text-[14px]',
+              'font-medium text-ink-muted transition-colors duration-150 ease-[var(--ease-out)]',
               'aria-selected:font-semibold aria-selected:text-ink',
               'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
               'disabled:opacity-45 disabled:cursor-not-allowed',
@@ -67,7 +67,7 @@ export function Segmented<T extends string>({
               <m.span
                 layoutId={layoutId}
                 transition={reduce ? { duration: 0 } : SPRINGS.gentle}
-                className="absolute inset-0 rounded-full bg-surface shadow-[var(--shadow-elev-1)]"
+                className="absolute inset-0 rounded-[12px] bg-surface shadow-[var(--shadow-segment)]"
               />
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5 truncate">

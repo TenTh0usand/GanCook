@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
-  CalendarIcon,
   CheckIcon,
   ChefHatIcon,
   FlameIcon,
@@ -23,13 +22,11 @@ import {
   AvatarStack,
   Badge,
   Button,
-  Card,
   CardSkeleton,
   DialogSheet,
   EmptyState,
   HalfStarsDisplay,
   useToast,
-  type BadgeTone,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
@@ -50,19 +47,6 @@ import type {
   MealPhotoItem,
   MealStatus,
 } from '@/lib/types';
-
-function statusBadgeTone(status: MealStatus): BadgeTone {
-  switch (status) {
-    case 'ordering':
-      return 'order';
-    case 'cooking':
-      return 'cook';
-    case 'done':
-      return 'success';
-    case 'cancelled':
-      return 'neutral';
-  }
-}
 
 export default function MealDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -361,30 +345,31 @@ export default function MealDetailPage() {
 
   return (
     <div className="space-y-4">
-      {/* Page Header */}
+      {/* Page Header — Zero Emoji, Clean Text Status */}
       <PageHeader
         backTo="/meals"
-        title={
-          <span className="inline-flex items-center gap-2">
-            <span aria-hidden="true">{mealMeta.emoji}</span>
-            <span className="truncate">{displayTitle}</span>
-          </span>
-        }
-        subtitle={
-          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-            <CalendarIcon size={12} />
-            <span>{t('detail.eatAt', { date: dateLabel, time: diningHHMM })}</span>
-          </span>
-        }
+        title={displayTitle}
+        subtitle={t('detail.eatAt', { date: dateLabel, time: diningHHMM })}
         right={
-          <Badge tone={statusBadgeTone(meal.status)} size="md">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1.5 text-[13px] font-medium',
+              meal.status === 'ordering' ? 'text-brand-text' : 'text-ink-muted',
+            )}
+          >
+            {meal.status === 'ordering' && (
+              <i
+                aria-hidden="true"
+                className="inline-block size-[7px] rounded-full bg-brand-indicator"
+              />
+            )}
             {t(`status.${meal.status}`)}
-          </Badge>
+          </span>
         }
       />
 
-      {/* Status Info Card (Home vs Outing specifics + Lifecycle Rail) */}
-      <Card className="space-y-3">
+      {/* Status Info + Lifecycle Rail — Cardless on Paper Canvas */}
+      <section className="space-y-3 border-b border-hairline pb-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {meal.isAuto && (
@@ -431,26 +416,22 @@ export default function MealDetailPage() {
 
         {/* Home Details: Cooks */}
         {!isOut && (
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-muted/60 px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-[var(--role-cook-border)] bg-role-cook-bg text-role-cook shadow-[var(--sheen-top)]">
-                <ChefHatIcon size={17} duotone />
-              </span>
-              {detail.roles.cook.length > 0 ? (
-                <div className="flex min-w-0 items-center gap-2">
-                  <AvatarStack users={detail.roles.cook} max={4} size="xs" />
-                  <span className="truncate text-sm font-semibold text-ink">
-                    {t('detail.cook', {
-                      name: detail.roles.cook
-                        .map((u) => u.name)
-                        .join(t('common.listSep')),
-                    })}
-                  </span>
-                </div>
-              ) : (
-                <span className="text-sm text-ink-muted">{t('detail.noCook')}</span>
-              )}
-            </div>
+          <div className="flex items-center gap-2.5 pt-1 text-[14px]">
+            <ChefHatIcon size={17} className="shrink-0 text-role-cook" />
+            {detail.roles.cook.length > 0 ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <AvatarStack users={detail.roles.cook} max={4} size="xs" />
+                <span className="truncate font-medium text-ink">
+                  {t('detail.cook', {
+                    name: detail.roles.cook
+                      .map((u) => u.name)
+                      .join(t('common.listSep')),
+                  })}
+                </span>
+              </div>
+            ) : (
+              <span className="text-ink-muted">{t('detail.noCook')}</span>
+            )}
           </div>
         )}
 
@@ -516,7 +497,7 @@ export default function MealDetailPage() {
             )}
           </div>
         )}
-      </Card>
+      </section>
 
       {/* Signature Home <-> Outing 3D Flip + Money-Burst Mode Card */}
       <MealModeCard
@@ -529,11 +510,11 @@ export default function MealDetailPage() {
         onRefresh={fetchDetail}
       />
 
-      {/* Quick Meal Controls */}
+      {/* Quick Meal Controls (demoted to secondary when ordering CTA is already primary) */}
       <div className="flex flex-wrap items-center gap-2">
         {!isOut && meal.status !== 'cancelled' && (
           <Button
-            variant={detail.myRoles.cook ? 'secondary' : 'brand'}
+            variant="secondary"
             size="sm"
             loading={busyAction === 'cook'}
             leadingIcon={<ChefHatIcon size={15} />}
@@ -545,7 +526,7 @@ export default function MealDetailPage() {
 
         {meal.status === 'ordering' && !isOut && (
           <Button
-            variant="primary"
+            variant={detail.canOrder ? 'secondary' : 'primary'}
             size="sm"
             loading={busyAction === 'status:cooking'}
             leadingIcon={<FlameIcon size={15} />}
@@ -602,15 +583,15 @@ export default function MealDetailPage() {
         )}
       </div>
 
-      {/* Ordered Dishes Summary (Home Mode) */}
+      {/* Ordered Dishes Summary (Home Mode — Cardless Flat Rows) */}
       {!isOut && (
-        <Card className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
+        <section className="space-y-2 border-t border-hairline pt-6">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
               {t('detail.who')}
             </h2>
             {detail.orders.length > 0 && (
-              <span className="font-mono text-xs font-semibold tabular-nums text-ink-secondary">
+              <span className="text-[13px] text-ink-muted">
                 {t('detail.summary', {
                   p: uniqueOrderPeopleCount,
                   d: detail.orders.length,
@@ -620,23 +601,15 @@ export default function MealDetailPage() {
           </div>
 
           {detail.orders.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-hairline-strong bg-surface-muted/35 px-4 py-6 text-center">
-              <p className="text-xs font-medium text-ink-muted">
+            <div className="py-6 text-center">
+              <p className="text-[14px] text-ink-muted">
                 {detail.canOrder
                   ? t('detail.noOrdersOpen')
                   : t('detail.noOrdersClosed')}
               </p>
-              {detail.canOrder && (
-                <Link
-                  to={`/meals/${meal.id}/order`}
-                  className="mt-3 inline-flex min-h-[36px] items-center justify-center rounded-full bg-brand px-4 text-xs font-semibold text-brand-fg shadow-[var(--sheen-top)] transition-transform duration-150 active:scale-[0.96]"
-                >
-                  {t('order.go')}
-                </Link>
-              )}
             </div>
           ) : (
-            <div className="divide-y divide-hairline-soft">
+            <div className="divide-y divide-hairline">
               {detail.orders.map((ord) => {
                 const imgSrc = uploadUrl(ord.dishImagePath);
                 const busy = togglingDishId === ord.dishId;
@@ -698,7 +671,7 @@ export default function MealDetailPage() {
               })}
             </div>
           )}
-        </Card>
+        </section>
       )}
 
       {/* Photo Wall + Upload + Lightbox */}

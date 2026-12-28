@@ -1,26 +1,24 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { m, useReducedMotion } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/AppShell';
 import {
   CalendarIcon,
-  ClipboardListIcon,
   PlusIcon,
   SearchIcon,
   XIcon,
 } from '@/components/icons';
 import { CreateMealSheet } from '@/components/meals/CreateMealSheet';
 import { MealCard } from '@/components/meals/MealCard';
+import { AppleSearchBar } from '@/components/menu/MenuBrowser';
 import {
   Button,
-  CardSkeleton,
   EmptyState,
-  Input,
   Segmented,
+  Skeleton,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
-import { DURATIONS, EASINGS } from '@/lib/motion';
+import { cn } from '@/lib/format';
 import { MEAL_TYPE_MAP } from '@/lib/roles';
 import type { MealListItem, MealType } from '@/lib/types';
 
@@ -34,10 +32,29 @@ const MEAL_TYPE_ALIASES: Record<MealType, readonly string[]> = {
   late: ['夜宵', '宵夜', 'late', 'late night'],
 };
 
+function ChevronDownMini() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function formatMonthLabel(ymd: string, locale: 'zh' | 'en'): string {
+  const parts = ymd.split('-').map(Number);
+  const m = parts[1];
+  if (!m) return '';
+  if (locale === 'en') {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return names[m - 1] ?? '';
+  }
+  return `${m}月`;
+}
+
 export default function MealsPage() {
   const { today, timezone } = useApp();
   const { locale, t } = useI18n();
-  const reduce = useReducedMotion();
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   const [meals, setMeals] = useState<MealListItem[]>([]);
   const [serverToday, setServerToday] = useState<string>(today);
@@ -71,7 +88,6 @@ export default function MealsPage() {
   const trimmedQ = query.trim().toLowerCase();
   const hasFilter = kindFilter !== 'all' || trimmedQ.length > 0 || dateFilter.length > 0;
 
-  // Instant in-memory filtering — zero server round-trip lag on keystroke
   const filteredMeals = useMemo(() => {
     return meals.filter((m) => {
       if (kindFilter !== 'all' && m.kind !== kindFilter) return false;
@@ -92,20 +108,51 @@ export default function MealsPage() {
     });
   }, [meals, kindFilter, dateFilter, trimmedQ, t]);
 
-  const { upcomingMeals, historyMeals } = useMemo(() => {
-    const up: MealListItem[] = [];
-    const hist: MealListItem[] = [];
+  // Group into Future / Today / Earlier (shots/02.png: 今天 / 之前)
+  const sections = useMemo(() => {
+    const future: MealListItem[] = [];
+    const todayList: MealListItem[] = [];
+    const earlier: MealListItem[] = [];
+
     for (const m of filteredMeals) {
-      if (m.status === 'ordering' || m.status === 'cooking') {
-        up.push(m);
-      } else {
-        hist.push(m);
-      }
+      if (m.date > effectiveToday) future.push(m);
+      else if (m.date === effectiveToday) todayList.push(m);
+      else earlier.push(m);
     }
-    up.sort((a, b) => a.diningTime - b.diningTime);
-    hist.sort((a, b) => b.diningTime - a.diningTime);
-    return { upcomingMeals: up, historyMeals: hist };
-  }, [filteredMeals]);
+
+    future.sort((a, b) => a.diningTime - b.diningTime);
+    // Today: live ordering first, then newest dining time
+    todayList.sort(
+      (a, b) =>
+        Number(b.status === 'ordering') - Number(a.status === 'ordering') ||
+        b.diningTime - a.diningTime,
+    );
+    earlier.sort((a, b) => b.diningTime - a.diningTime);
+
+    const out: Array<{ key: string; title: string; items: MealListItem[] }> = [];
+    if (future.length > 0) {
+      out.push({
+        key: 'future',
+        title: locale === 'en' ? 'Upcoming' : '之后',
+        items: future,
+      });
+    }
+    if (todayList.length > 0) {
+      out.push({
+        key: 'today',
+        title: t('date.today'),
+        items: todayList,
+      });
+    }
+    if (earlier.length > 0) {
+      out.push({
+        key: 'earlier',
+        title: locale === 'en' ? 'Earlier' : '之前',
+        items: earlier,
+      });
+    }
+    return out;
+  }, [effectiveToday, filteredMeals, locale, t]);
 
   const clearFilters = () => {
     setKindFilter('all');
@@ -113,68 +160,101 @@ export default function MealsPage() {
     setDateFilter('');
   };
 
+  const openDatePicker = () => {
+    const el = dateInputRef.current;
+    if (!el) return;
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {
+        // fallback to focus/click
+      }
+    }
+    el.focus();
+    el.click();
+  };
+
+  const monthLabel = formatMonthLabel(dateFilter || effectiveToday, locale);
+
   return (
-    <div className="space-y-4">
+    <div>
+      {/* Header: 饭局 12月 ⌄   [+] */}
       <PageHeader
         title={t('meals.title')}
-        right={
-          <Button
-            variant="primary"
-            size="sm"
-            leadingIcon={<PlusIcon size={15} strokeWidth={2.2} />}
-            onClick={() => setCreateOpen(true)}
+        subtitle={
+          <button
+            type="button"
+            onClick={openDatePicker}
+            className="inline-flex cursor-pointer items-center gap-0.5 text-[14px] text-ink-muted hover:text-ink"
           >
-            {t('home.openMeal')}
-          </Button>
+            <span>{dateFilter || monthLabel}</span>
+            <ChevronDownMini />
+          </button>
+        }
+        right={
+          <>
+            <button
+              type="button"
+              aria-label={t('home.openMeal')}
+              onClick={() => setCreateOpen(true)}
+              className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] lg:hidden"
+            >
+              <PlusIcon size={22} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="hidden h-[44px] cursor-pointer items-center gap-1.5 rounded-[14px] bg-action px-5 text-[15px] font-semibold text-action-fg transition-transform duration-150 hover:bg-action-hover active:scale-[0.97] lg:inline-flex"
+            >
+              <PlusIcon size={17} strokeWidth={2.2} />
+              <span>{t('home.openMeal')}</span>
+            </button>
+          </>
         }
       />
 
-      {/* Unified Filter Card: Search + Date (single calendar affordance) + Segmented */}
-      <div className="gc-card space-y-2 rounded-[20px] border border-transparent bg-surface p-2.5 shadow-[var(--shadow-elev-1)]">
-        <search className="flex items-center gap-2">
-          <div className="relative min-w-0 flex-1">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 text-ink-muted"
-            >
-              <SearchIcon size={16} />
-            </span>
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('meals.searchPh')}
-              aria-label={t('meals.searchPh')}
-              className="ps-9 pe-9"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label={t('meals.searchClear')}
-                className="absolute end-1.5 top-1/2 inline-flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink"
-              >
-                <XIcon size={15} />
-              </button>
-            )}
-          </div>
+      {/* Flat Search + 44px Calendar Button + Segmented Filter (Zero Outer Card Box, shots/02.png) */}
+      <div className="space-y-4">
+        <div className="flex items-center gap-2.5">
+          <AppleSearchBar
+            value={query}
+            onChange={setQuery}
+            placeholder={locale === 'en' ? 'Search dishes or meals' : '搜索菜名或饭局'}
+            className="flex-1"
+          />
 
-          <div className="relative w-[134px] shrink-0 sm:w-[148px]">
-            <Input
+          <div className="relative shrink-0">
+            <input
+              ref={dateInputRef}
               type="date"
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
               aria-label={t('meals.searchDate')}
-              className="relative ps-2.5 pe-8 font-mono text-xs tabular-nums [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
+              className="pointer-events-none absolute inset-0 size-full opacity-0"
+              tabIndex={-1}
             />
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 text-ink-muted"
-            >
-              <CalendarIcon size={14} />
-            </span>
+            {dateFilter ? (
+              <button
+                type="button"
+                onClick={() => setDateFilter('')}
+                aria-label={t('meals.searchClear')}
+                className="inline-flex size-[44px] cursor-pointer items-center justify-center rounded-[15px] bg-brand-wash text-brand-text transition-transform active:scale-[0.95]"
+              >
+                <XIcon size={18} strokeWidth={2.2} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openDatePicker}
+                aria-label={t('meals.searchDate')}
+                className="inline-flex size-[44px] cursor-pointer items-center justify-center rounded-[15px] bg-surface-muted text-ink transition-colors hover:bg-surface-hover active:scale-[0.95]"
+              >
+                <CalendarIcon size={20} strokeWidth={1.85} />
+              </button>
+            )}
           </div>
-        </search>
+        </div>
 
         <Segmented<KindFilter>
           layoutId="meals-kind-filter"
@@ -189,14 +269,12 @@ export default function MealsPage() {
         />
 
         {hasFilter && !loading && (
-          <div className="flex items-center justify-between px-1 pt-0.5 text-xs text-ink-muted">
-            <span className="font-medium tabular-nums">
-              {t('meals.searchResult', { n: filteredMeals.length })}
-            </span>
+          <div className="flex items-center justify-between text-[13px] text-ink-muted">
+            <span>{t('meals.searchResult', { n: filteredMeals.length })}</span>
             <button
               type="button"
               onClick={clearFilters}
-              className="cursor-pointer font-semibold text-brand-text hover:underline"
+              className="cursor-pointer font-medium text-brand-text"
             >
               {t('meals.searchClear')}
             </button>
@@ -204,12 +282,12 @@ export default function MealsPage() {
         )}
       </div>
 
-      {/* Meal Lists */}
+      {/* Flat Grouped Timeline Schedule */}
       {loading ? (
-        <div className="space-y-3">
-          <CardSkeleton rows={2} />
-          <CardSkeleton rows={2} />
-          <CardSkeleton rows={2} />
+        <div className="mt-6 space-y-3">
+          <Skeleton className="h-[72px] w-full rounded-[15px]" />
+          <Skeleton className="h-[72px] w-full rounded-[15px]" />
+          <Skeleton className="h-[72px] w-full rounded-[15px]" />
         </div>
       ) : error ? (
         <EmptyState
@@ -222,13 +300,13 @@ export default function MealsPage() {
         />
       ) : meals.length === 0 ? (
         <EmptyState
-          icon={<ClipboardListIcon size={22} duotone />}
+          icon={<CalendarIcon size={24} />}
           title={t('meals.emptyTitle')}
           description={t('meals.emptyDesc')}
           action={
             <Button
               variant="primary"
-              leadingIcon={<PlusIcon size={16} />}
+              leadingIcon={<PlusIcon size={17} strokeWidth={2.2} />}
               onClick={() => setCreateOpen(true)}
             >
               {t('meals.openFirst')}
@@ -237,7 +315,7 @@ export default function MealsPage() {
         />
       ) : filteredMeals.length === 0 ? (
         <EmptyState
-          icon={<SearchIcon size={20} />}
+          icon={<SearchIcon size={22} />}
           title={t('meals.searchNone')}
           action={
             <Button variant="secondary" size="sm" onClick={clearFilters}>
@@ -246,82 +324,33 @@ export default function MealsPage() {
           }
         />
       ) : (
-        <div className="space-y-6">
-          {/* Upcoming Section */}
-          {upcomingMeals.length > 0 && (
-            <section className="space-y-2.5">
-              <div className="flex items-center gap-2.5 px-0.5">
-                <h2 className="shrink-0 text-[13px] font-bold tracking-[0.01em] text-ink-secondary">
-                  {locale === 'en' ? 'Upcoming' : '即将到来'}
+        <div>
+          {sections.map((sec) => {
+            let lastDate = '';
+            return (
+              <section key={sec.key} className="mt-6">
+                <h2 className="mb-1 text-[19px] font-bold leading-[26px] tracking-[-0.02em] text-ink">
+                  {sec.title}
                 </h2>
-                <span aria-hidden="true" className="h-px flex-1 bg-hairline-soft" />
-                <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
-                  {upcomingMeals.length}
-                </span>
-              </div>
-              <div className="space-y-2.5">
-                {upcomingMeals.map((meal, idx) => (
-                  <m.div
-                    key={meal.id}
-                    initial={reduce ? false : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: DURATIONS.fast,
-                      delay: Math.min(idx * 0.04, 0.16),
-                      ease: EASINGS.out,
-                    }}
-                  >
-                    <MealCard
-                      meal={meal}
-                      today={effectiveToday}
-                      timezone={timezone}
-                    />
-                  </m.div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* History Section */}
-          {historyMeals.length > 0 && (
-            <section className="space-y-2.5">
-              <div className="flex items-center gap-2.5 px-0.5">
-                <h2 className="shrink-0 text-[13px] font-bold tracking-[0.01em] text-ink-secondary">
-                  {t('meals.history')}
-                </h2>
-                <span aria-hidden="true" className="h-px flex-1 bg-hairline-soft" />
-                <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
-                  {historyMeals.length}
-                </span>
-              </div>
-              <div className="space-y-2.5">
-                {historyMeals.map((meal, idx) => (
-                  <m.div
-                    key={meal.id}
-                    className="gc-cv-auto"
-                    initial={reduce || idx >= 6 ? false : { opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: DURATIONS.fast,
-                      delay: Math.min(idx * 0.04, 0.16),
-                      ease: EASINGS.out,
-                    }}
-                  >
-                    <MealCard
-                      meal={meal}
-                      today={effectiveToday}
-                      timezone={timezone}
-                    />
-                  </m.div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Subtle Auto-Purge Hint */}
-          <p className="px-1 pt-1 text-center text-xs leading-relaxed text-ink-muted">
-            {t('meals.autoPurgeHint')}
-          </p>
+                <div className="divide-y divide-hairline">
+                  {sec.items.map((meal) => {
+                    const showDate = meal.date !== lastDate;
+                    lastDate = meal.date;
+                    return (
+                      <div key={meal.id} className={cn('gc-cv-auto')}>
+                        <MealCard
+                          meal={meal}
+                          today={effectiveToday}
+                          timezone={timezone}
+                          showDate={showDate}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
 

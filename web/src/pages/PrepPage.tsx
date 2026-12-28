@@ -1,59 +1,81 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { m, useReducedMotion } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PageHeader } from '@/components/AppShell';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  PlusIcon,
-  ShoppingBasketIcon,
-  Trash2Icon,
-  useIconHover,
-} from '@/components/icons';
+import { PlusIcon, Trash2Icon } from '@/components/icons';
+import { GroceryBagArt } from '@/components/illustrations/KitchenArt';
 import { PrepFormSheet } from '@/components/prep/PrepFormSheet';
 import {
   Avatar,
-  AvatarStack,
-  Badge,
   Button,
-  Card,
-  CardSkeleton,
   DialogSheet,
   EmptyState,
-  Input,
+  Skeleton,
   useToast,
-  type BadgeTone,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
-import { cn, formatCents, shiftDateYMD, uploadUrl } from '@/lib/format';
-import { DURATIONS, EASINGS } from '@/lib/motion';
+import { cn, shiftDateYMD, uploadUrl } from '@/lib/format';
 import { MEAL_TYPES } from '@/lib/roles';
-import type { MealType, PrepData, PrepLogItem, PrepSource } from '@/lib/types';
+import type { MealType, PrepData, PrepLogItem } from '@/lib/types';
 
-const SOURCE_TONE: Record<PrepSource, BadgeTone> = {
-  bought: 'prep',
-  fridge: 'info',
-  other: 'neutral',
-};
+function ChevronDownMini() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function splitYuanParts(cents: number): { whole: string; frac: string; full: string } {
+  const safe = Number.isFinite(cents) ? Math.max(0, Math.round(cents)) : 0;
+  const whole = String(Math.floor(safe / 100));
+  const frac = String(safe % 100).padStart(2, '0');
+  return { whole, frac, full: `${whole}.${frac}` };
+}
+
+function formatMonthLabel(ymd: string, locale: 'zh' | 'en'): string {
+  const m = Number(ymd.split('-')[1]);
+  if (!m) return '';
+  if (locale === 'en') {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return names[m - 1] ?? '';
+  }
+  return `${m}月`;
+}
+
+/** Build the Monday–Sunday 7-day strip containing `anchorDate` (shots/02.png) */
+function buildWeekStrip(anchorDate: string, locale: 'zh' | 'en') {
+  const [y, m, d] = anchorDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  // Monday = 0 .. Sunday = 6
+  const mondayOffset = (dt.getUTCDay() + 6) % 7;
+  const mondayYmd = shiftDateYMD(anchorDate, -mondayOffset);
+  const labelsZh = ['一', '二', '三', '四', '五', '六', '日'];
+  const labelsEn = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  return Array.from({ length: 7 }, (_, i) => {
+    const ymd = shiftDateYMD(mondayYmd, i);
+    const dayNum = Number(ymd.split('-')[2]);
+    return {
+      ymd,
+      weekday: locale === 'en' ? labelsEn[i] : labelsZh[i],
+      dayNum: String(dayNum),
+    };
+  });
+}
 
 export default function PrepPage() {
   const { today } = useApp();
   const { locale, t } = useI18n();
   const toast = useToast();
-  const reduceMotion = useReducedMotion();
-  const addBtnHover = useIconHover<HTMLButtonElement>();
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [data, setData] = useState<PrepData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Single lifted PrepFormSheet
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingLog, setEditingLog] = useState<PrepLogItem | null>(null);
-
-  // Quick inline delete confirm & photo lightbox preview
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -79,14 +101,28 @@ export default function PrepPage() {
   }, [loadPrep, selectedDate]);
 
   const effectiveToday = data?.today || today;
-  const yesterday = shiftDateYMD(effectiveToday, -1);
-  const canGoNext = selectedDate < effectiveToday;
 
   const setSafeDate = (next: string) => {
     if (!next) return;
     setSelectedDate(next > effectiveToday ? effectiveToday : next);
   };
 
+  const openDatePicker = () => {
+    const el = dateInputRef.current;
+    if (!el) return;
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {
+        // fallback
+      }
+    }
+    el.focus();
+    el.click();
+  };
+
+  // Order slots: dinner first when present, then lunch, breakfast, snack, late (natural evening-first or chronological)
   const groupedLogs = useMemo(() => {
     const logs = data?.logs ?? [];
     const map = new Map<MealType, PrepLogItem[]>();
@@ -95,17 +131,24 @@ export default function PrepPage() {
       list.push(log);
       map.set(log.slot, list);
     }
-    return MEAL_TYPES.filter((m) => (map.get(m.key)?.length ?? 0) > 0).map((m) => {
-      const slotLogs = map.get(m.key) ?? [];
-      let slotCents = 0;
-      for (const l of slotLogs) {
-        for (const it of l.items) {
-          if (it.priceCents != null) slotCents += it.priceCents;
-        }
-      }
-      return { meta: m, logs: slotLogs, slotCents };
-    });
+    const order: MealType[] = ['dinner', 'lunch', 'breakfast', 'snack', 'late'];
+    return order
+      .map((key) => MEAL_TYPES.find((m) => m.key === key)!)
+      .filter((m) => (map.get(m.key)?.length ?? 0) > 0)
+      .map((m) => ({
+        meta: m,
+        logs: map.get(m.key) ?? [],
+      }));
   }, [data]);
+
+  const weekDays = useMemo(
+    () => buildWeekStrip(selectedDate, locale),
+    [selectedDate, locale],
+  );
+
+  const isEmpty = !loading && !error && data !== null && groupedLogs.length === 0;
+  const dayParts = splitYuanParts(data?.daySpentCents ?? 0);
+  const weekParts = splitYuanParts(data?.weekSpentCents ?? 0);
 
   const openCreate = () => {
     setEditingLog(null);
@@ -132,373 +175,309 @@ export default function PrepPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div>
+      {/* Hidden native date picker triggered by "12月 ⌄" subtitle */}
+      <input
+        ref={dateInputRef}
+        type="date"
+        max={effectiveToday}
+        value={selectedDate}
+        onChange={(e) => setSafeDate(e.target.value)}
+        aria-label={t('create.date')}
+        className="pointer-events-none fixed opacity-0"
+        tabIndex={-1}
+      />
+
+      {/* Header: 备菜 12月 ⌄  ([+] hidden when empty so ONLY ONE primary action exists, shots/03.png!) */}
       <PageHeader
         title={t('prep.title')}
-        subtitle={t('prep.sub')}
-        right={
-          <Button
-            variant="primary"
-            size="sm"
-            leadingIcon={
-              <PlusIcon ref={addBtnHover.ref} size={15} strokeWidth={2.2} />
-            }
-            onClick={openCreate}
-            {...addBtnHover.triggerProps}
+        subtitle={
+          <button
+            type="button"
+            onClick={openDatePicker}
+            className="inline-flex cursor-pointer items-center gap-0.5 text-[14px] text-ink-muted hover:text-ink"
           >
-            {t('prep.add')}
-          </Button>
+            <span>{formatMonthLabel(selectedDate, locale)}</span>
+            <ChevronDownMini />
+          </button>
+        }
+        right={
+          !isEmpty ? (
+            <>
+              <button
+                type="button"
+                aria-label={t('prep.add')}
+                onClick={openCreate}
+                className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] lg:hidden"
+              >
+                <PlusIcon size={22} strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onClick={openCreate}
+                className="hidden h-[44px] cursor-pointer items-center gap-1.5 rounded-[14px] bg-action px-5 text-[15px] font-semibold text-action-fg transition-transform duration-150 hover:bg-action-hover active:scale-[0.97] lg:inline-flex"
+              >
+                <PlusIcon size={17} strokeWidth={2.2} />
+                <span>{locale === 'en' ? 'Add prep' : '记一笔'}</span>
+              </button>
+            </>
+          ) : undefined
         }
       />
 
-      {/* Date Switcher (capped at today) */}
-      <Card padding="sm" className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            {[
-              { label: t('date.today'), val: effectiveToday },
-              { label: t('date.yesterday'), val: yesterday },
-            ].map((opt) => {
-              const active = selectedDate === opt.val;
-              return (
-                <button
-                  key={opt.val}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setSafeDate(opt.val)}
-                  className={cn(
-                    'min-h-[36px] cursor-pointer select-none rounded-full border px-3 text-xs font-semibold',
-                    'transition-[background-color,border-color,color,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
-                    active
-                      ? 'border-transparent bg-action text-action-fg'
-                      : 'border-hairline bg-surface text-ink-secondary hover:border-hairline-strong hover:text-ink',
-                  )}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1">
+      {/* 7-Day Horizontal Week Strip (shots/02.png & 03.png) */}
+      <div className="flex items-center justify-between">
+        {weekDays.map((d) => {
+          const active = d.ymd === selectedDate;
+          const isFuture = d.ymd > effectiveToday;
+          return (
             <button
+              key={d.ymd}
               type="button"
-              onClick={() => setSafeDate(shiftDateYMD(selectedDate, -1))}
-              aria-label={t('photo.prev')}
-              className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-ink-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-ink active:scale-[0.95]"
+              disabled={isFuture}
+              aria-current={active ? 'date' : undefined}
+              onClick={() => setSafeDate(d.ymd)}
+              className={cn(
+                'flex w-[44px] cursor-pointer flex-col items-center gap-[7px] py-1 transition-opacity',
+                'disabled:cursor-default disabled:opacity-35',
+              )}
             >
-              <ChevronLeftIcon size={18} />
+              <span className="text-[13px] text-ink-muted">{d.weekday}</span>
+              <strong
+                className={cn(
+                  'grid size-[36px] place-items-center rounded-full text-[16px] font-semibold transition-colors',
+                  active ? 'bg-action text-action-fg' : 'text-ink hover:bg-surface-muted',
+                )}
+              >
+                {d.dayNum}
+              </strong>
             </button>
-
-            <Input
-              type="date"
-              max={effectiveToday}
-              value={selectedDate}
-              onChange={(e) => setSafeDate(e.target.value)}
-              aria-label={t('create.date')}
-              className="min-h-[36px] w-[134px] px-2.5 font-mono text-xs tabular-nums"
-            />
-
-            <button
-              type="button"
-              disabled={!canGoNext}
-              onClick={() => setSafeDate(shiftDateYMD(selectedDate, 1))}
-              aria-label={t('photo.next')}
-              className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-ink-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-ink active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronRightIcon size={18} />
-            </button>
-          </div>
-        </div>
-      </Card>
+          );
+        })}
+      </div>
 
       {loading ? (
-        <div className="space-y-3">
-          <CardSkeleton rows={2} />
-          <CardSkeleton rows={3} />
+        <div className="mt-7 space-y-5">
+          <Skeleton className="h-[124px] w-full rounded-[22px]" />
+          <Skeleton className="h-[54px] w-full rounded-[12px]" />
+          <Skeleton className="h-[54px] w-full rounded-[12px]" />
         </div>
       ) : error || !data ? (
         <EmptyState
           title={error || t('err.network')}
           action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void loadPrep(selectedDate)}
-            >
+            <Button variant="secondary" size="sm" onClick={() => void loadPrep(selectedDate)}>
               {t('common.retry')}
             </Button>
           }
         />
       ) : (
         <>
-          {/* Summary KPI Card with Concentric Icon Well */}
-          <Card
-            variant="tonal"
-            padding="md"
-            className="space-y-3.5 shadow-[var(--sheen-top),var(--shadow-elev-1)]"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-brand-wash-border bg-surface text-brand-text shadow-[var(--sheen-top)]">
-                  <ShoppingBasketIcon size={19} duotone />
-                </span>
-                <div className="min-w-0">
-                  <span className="block text-xs font-semibold text-brand-wash-fg">
-                    {selectedDate === effectiveToday
-                      ? locale === 'en'
-                        ? "Today's spend"
-                        : '今日买菜花费'
-                      : locale === 'en'
-                        ? 'Day spend'
-                        : '当日买菜花费'}
-                  </span>
-                  <p className="mt-0.5 font-mono text-[26px] font-bold leading-none tracking-[-0.02em] tabular-nums text-ink">
-                    ¥{formatCents(data.daySpentCents)}
-                  </p>
-                </div>
-              </div>
-
-              <Badge
-                tone="prep"
-                size="md"
-                className="shrink-0 font-mono tabular-nums shadow-[var(--sheen-top)]"
-              >
-                {t('prep.weekSpend', { n: formatCents(data.weekSpentCents) })}
-              </Badge>
-            </div>
-
-            <div className="flex items-center gap-2.5 border-t border-brand-wash-border/70 pt-2.5">
-              <span className="shrink-0 text-xs font-medium text-brand-wash-fg">
-                {t('prep.whoToday')}
+          {/* Dominant Daily Spend Surface (51px integer + 33px muted fraction, right weekly total) */}
+          <section className="mt-7 flex items-start justify-between gap-4 rounded-[22px] bg-surface-muted p-6">
+            <div>
+              <span className="block text-[14px] text-ink-muted">
+                {selectedDate === effectiveToday
+                  ? locale === 'en'
+                    ? 'Today'
+                    : '今日买菜'
+                  : locale === 'en'
+                    ? 'Day spend'
+                    : '当日买菜'}
               </span>
-              <div
-                className="h-px flex-1 bg-brand-wash-border/60"
-                aria-hidden="true"
-              />
-              {data.prepMembers.length > 0 ? (
-                <div className="flex shrink-0 items-center gap-2">
-                  <AvatarStack users={data.prepMembers} size="sm" max={5} />
-                  <span className="max-w-[120px] truncate text-xs font-semibold text-ink">
-                    {data.prepMembers.map((m) => m.name).join(t('common.listSep'))}
-                  </span>
-                </div>
-              ) : (
-                <span className="shrink-0 text-xs text-ink-muted">
-                  {t('prep.nobody')}
+              <div className="mt-1.5 flex items-baseline leading-[1.1] tracking-[-0.04em]">
+                <span className="mr-1 text-[32px] font-semibold text-ink">¥</span>
+                <span className="text-[51px] font-bold text-ink">{dayParts.whole}</span>
+                <span className="text-[33px] font-semibold tracking-[-0.03em] text-ink-muted">
+                  .{dayParts.frac}
                 </span>
-              )}
+              </div>
             </div>
-          </Card>
 
-          {/* Meal-Slot Grouped Prep Logs */}
+            <div className="text-right">
+              <span className="block text-[14px] text-ink-muted">
+                {locale === 'en' ? 'This week' : '本周累计'}
+              </span>
+              <strong className="mt-2 block text-[19px] font-semibold text-ink">
+                ¥{weekParts.full}
+              </strong>
+            </div>
+          </section>
+
+          {/* Empty State with Hand-Drawn GroceryBagArt & Single Primary Action (shots/03.png) */}
           {groupedLogs.length === 0 ? (
             <EmptyState
-              icon={<ShoppingBasketIcon size={22} duotone />}
-              title={t('prep.empty')}
-              description={t('prep.footer')}
+              className="mt-4 py-8"
+              illustration={<GroceryBagArt className="w-[160px]" />}
+              title={locale === 'en' ? 'No groceries logged today' : '今天还没记过食材'}
+              description={
+                locale === 'en'
+                  ? 'Log items bought at the market or taken from the fridge.'
+                  : '买来的、冰箱里拿的，都可以记在这里。'
+              }
               action={
                 <Button
                   variant="primary"
-                  leadingIcon={<PlusIcon size={16} />}
+                  size="md"
+                  leadingIcon={<PlusIcon size={18} strokeWidth={2.3} />}
                   onClick={openCreate}
                 >
-                  {t('prep.add')}
+                  {locale === 'en' ? 'Add entry' : '记一笔'}
                 </Button>
               }
             />
           ) : (
-            <div className="space-y-5">
-              {groupedLogs.map(({ meta, logs, slotCents }) => (
-                <section key={meta.key} className="space-y-2.5">
-                  {/* Editorial Section Rule Header */}
-                  <div className="flex items-center gap-2.5 px-0.5">
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-base leading-none" aria-hidden="true">
-                        {meta.emoji}
-                      </span>
-                      <h2 className="text-sm font-bold text-ink">
-                        {t(meta.labelKey)}
-                      </h2>
-                      <span className="rounded-full bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums text-ink-muted">
-                        {logs.length}
-                      </span>
-                    </div>
-                    <div
-                      className="h-px flex-1 bg-hairline-soft"
-                      aria-hidden="true"
-                    />
-                    {slotCents > 0 && (
-                      <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-role-prep">
-                        ¥{formatCents(slotCents)}
-                      </span>
-                    )}
-                  </div>
+            /* Receipt-Style Flat List Grouped by Meal Slot (shots/02.png middle) */
+            <div>
+              {groupedLogs.map(({ meta, logs }) => (
+                <section key={meta.key} className="mt-7">
+                  {logs.map((log, idx) => {
+                    const imgSrc = uploadUrl(log.imagePath);
+                    const isConfirming = confirmDeleteId === log.id;
 
-                  <div className="space-y-2.5">
-                    {logs.map((log, logIdx) => {
-                      const imgSrc = uploadUrl(log.imagePath);
-                      const isConfirming = confirmDeleteId === log.id;
-                      const logCents = log.items.reduce(
-                        (sum, it) => sum + (it.priceCents ?? 0),
-                        0,
-                      );
+                    return (
+                      <div key={log.id} className={idx > 0 ? 'mt-5' : undefined}>
+                        {/* Slot Heading + Member Avatar & Quiet Actions */}
+                        <div className="mb-1.5 flex min-h-[29px] items-center justify-between gap-2">
+                          <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
+                            {idx === 0 ? t(meta.labelKey) : ''}
+                          </h2>
 
-                      return (
-                        <m.div
-                          key={log.id}
-                          initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{
-                            duration: DURATIONS.fast,
-                            delay: Math.min(logIdx * 0.04, 0.16),
-                            ease: EASINGS.out,
-                          }}
-                        >
-                          <Card
-                            padding="md"
-                            className="gc-lift space-y-3 transition-[box-shadow,transform] duration-150 ease-[var(--ease-out)] hover:shadow-[var(--shadow-elev-hover)]"
-                          >
-                            {/* Card Header: Member + Spend + Edit / Delete */}
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-2">
-                                {log.user && (
-                                  <Avatar
-                                    name={log.user.name}
-                                    avatarPath={log.user.avatarPath}
-                                    size="xs"
-                                  />
-                                )}
-                                <span className="truncate text-sm font-semibold text-ink">
-                                  {log.user?.name || t('prep.title')}
+                          <div className="flex items-center gap-2.5 text-[14px] text-ink-muted">
+                            {log.user && (
+                              <span className="inline-flex items-center gap-1.5">
+                                <Avatar
+                                  name={log.user.name}
+                                  avatarPath={log.user.avatarPath}
+                                  size="xs"
+                                  className="size-[26px] text-[12px]"
+                                />
+                                <span>{log.user.name}</span>
+                              </span>
+                            )}
+
+                            {log.canEdit &&
+                              (isConfirming ? (
+                                <span className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === log.id}
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="cursor-pointer text-[13px] text-ink-muted hover:text-ink"
+                                  >
+                                    {t('common.cancel')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === log.id}
+                                    onClick={() => void handleDeleteLog(log.id)}
+                                    className="cursor-pointer text-[13px] font-semibold text-danger"
+                                  >
+                                    {t('common.confirm')}
+                                  </button>
                                 </span>
-                                {logCents > 0 && (
-                                  <span className="shrink-0 rounded-md bg-role-prep-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-role-prep">
-                                    ¥{formatCents(logCents)}
+                              ) : (
+                                <span className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEdit(log)}
+                                    className="cursor-pointer text-[13px] text-ink-muted hover:text-ink"
+                                  >
+                                    {locale === 'en' ? 'Edit' : '修改'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={t('common.delete')}
+                                    onClick={() => setConfirmDeleteId(log.id)}
+                                    className="cursor-pointer text-ink-muted hover:text-danger"
+                                  >
+                                    <Trash2Icon size={14} />
+                                  </button>
+                                </span>
+                              ))}
+                          </div>
+                        </div>
+
+                        {/* Flat Receipt Lines (53px rows, 1px dividers, right-aligned prices) */}
+                        <ul className="divide-y divide-hairline pl-[1px]">
+                          {log.items.map((it, itemIdx) => {
+                            const priceParts =
+                              it.priceCents != null && it.priceCents > 0
+                                ? splitYuanParts(it.priceCents)
+                                : null;
+                            const fallbackLabel =
+                              it.source === 'fridge'
+                                ? locale === 'en'
+                                  ? 'From fridge'
+                                  : '冰箱取用'
+                                : it.source === 'other'
+                                  ? t('prep.src.other')
+                                  : '';
+
+                            return (
+                              <li
+                                key={it.id ?? `${log.id}-${itemIdx}`}
+                                className="flex min-h-[53px] items-center gap-3 py-2"
+                              >
+                                <span className="truncate text-[16px] font-medium text-ink">
+                                  {it.name}
+                                </span>
+                                {it.qty && (
+                                  <span className="shrink-0 text-[13px] text-ink-muted">
+                                    {it.qty}
                                   </span>
                                 )}
-                              </div>
-
-                              {log.canEdit && (
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  {isConfirming ? (
-                                    <>
-                                      <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        disabled={deletingId === log.id}
-                                        onClick={() => setConfirmDeleteId(null)}
-                                      >
-                                        {t('common.cancel')}
-                                      </Button>
-                                      <Button
-                                        variant="danger"
-                                        size="sm"
-                                        loading={deletingId === log.id}
-                                        onClick={() => void handleDeleteLog(log.id)}
-                                      >
-                                        {t('common.confirm')}
-                                      </Button>
-                                    </>
+                                <span className="ml-auto shrink-0">
+                                  {priceParts ? (
+                                    <span className="text-[17px] font-semibold text-ink">
+                                      ¥ {priceParts.full}
+                                    </span>
                                   ) : (
-                                    <>
-                                      <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        onClick={() => openEdit(log)}
-                                      >
-                                        {locale === 'en' ? 'Edit' : '修改'}
-                                      </Button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmDeleteId(log.id)}
-                                        aria-label={t('common.delete')}
-                                        className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-danger-bg hover:text-danger"
-                                      >
-                                        <Trash2Icon size={15} />
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Ingredient Items */}
-                            <ul className="divide-y divide-hairline-soft rounded-xl border border-hairline-soft bg-surface-muted/35 px-3">
-                              {log.items.map((it, idx) => (
-                                <li
-                                  key={it.id ?? `${log.id}-${idx}`}
-                                  className="flex min-h-[38px] items-center justify-between gap-2 py-2 text-sm"
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <Badge
-                                      tone={SOURCE_TONE[it.source]}
-                                      size="xs"
-                                      shape="tag"
-                                    >
-                                      {t(`prep.src.${it.source}`)}
-                                    </Badge>
-                                    <span className="truncate font-medium text-ink">
-                                      {it.name}
-                                    </span>
-                                    {it.qty && (
-                                      <span className="shrink-0 font-mono text-xs tabular-nums text-ink-muted">
-                                        {it.qty}
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  {it.priceCents != null && (
-                                    <span className="min-w-[52px] shrink-0 text-right font-mono text-xs font-semibold tabular-nums text-ink">
-                                      ¥{formatCents(it.priceCents)}
+                                    <span className="text-[13px] text-ink-muted">
+                                      {fallbackLabel}
                                     </span>
                                   )}
-                                </li>
-                              ))}
-                            </ul>
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
 
-                            {/* Optional Note */}
+                        {/* Optional Note or Receipt Photo */}
+                        {(log.note || imgSrc) && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-3">
                             {log.note && (
-                              <p className="rounded-xl bg-surface-muted/60 px-3 py-2 text-xs leading-relaxed text-ink-body">
-                                {t('prep.noteShow', { s: log.note })}
+                              <p className="text-[13px] leading-[19px] text-ink-muted">
+                                {log.note}
                               </p>
                             )}
-
-                            {/* Optional Photo Thumbnail -> Lightbox */}
                             {imgSrc && (
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={() => setLightboxSrc(imgSrc)}
-                                  aria-label={t('photo.view')}
-                                  className="group relative block h-28 w-40 cursor-zoom-in overflow-hidden rounded-xl transition-transform duration-150 active:scale-[0.98]"
-                                >
-                                  <img
-                                    src={imgSrc}
-                                    alt={t('prep.photo')}
-                                    loading="lazy"
-                                    className="h-full w-full object-cover outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-                                  />
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setLightboxSrc(imgSrc)}
+                                aria-label={t('photo.view')}
+                                className="h-[72px] w-[96px] cursor-zoom-in overflow-hidden rounded-[14px] bg-surface-muted"
+                              >
+                                <img
+                                  src={imgSrc}
+                                  alt={t('prep.photo')}
+                                  loading="lazy"
+                                  className="size-full object-cover"
+                                />
+                              </button>
                             )}
-                          </Card>
-                        </m.div>
-                      );
-                    })}
-                  </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </section>
               ))}
-
-              <p className="px-1 pt-1 text-center text-xs leading-relaxed text-ink-muted">
-                {t('prep.footer')}
-              </p>
             </div>
           )}
         </>
       )}
 
-      {/* Single Lifted PrepFormSheet */}
       <PrepFormSheet
         open={sheetOpen}
         date={selectedDate}
@@ -508,7 +487,6 @@ export default function PrepPage() {
         onSaved={() => loadPrep(selectedDate)}
       />
 
-      {/* Lightweight Photo Lightbox */}
       <DialogSheet
         open={lightboxSrc !== null}
         onClose={() => setLightboxSrc(null)}
@@ -519,7 +497,7 @@ export default function PrepPage() {
           <img
             src={lightboxSrc}
             alt={t('prep.photo')}
-            className="max-h-[68dvh] w-full rounded-xl object-contain bg-surface-muted outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+            className="max-h-[68dvh] w-full rounded-[18px] bg-surface-muted object-contain"
           />
         )}
       </DialogSheet>

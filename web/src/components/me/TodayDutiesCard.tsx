@@ -5,7 +5,7 @@ import {
   DropletsIcon,
   ShoppingBasketIcon,
 } from '@/components/icons';
-import { Badge, Card, Segmented, Skeleton } from '@/components/ui';
+import { Segmented, Skeleton } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/format';
 import { DUTY_KINDS, MEAL_TYPES, ROLE_KINDS, ROLE_META } from '@/lib/roles';
@@ -60,15 +60,15 @@ export function TodayDutiesCard({
     0;
 
   return (
-    <Card className="space-y-4">
+    <section className="space-y-4">
       {/* Header + Today/Yesterday Segmented */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
+          <h2 className="text-[21px] font-bold leading-[28px] tracking-[-0.025em] text-ink">
             {t('duties.title')}
           </h2>
           {activeDate && (
-            <p className="font-mono text-xs tabular-nums text-ink-muted">
+            <p className="text-[13px] text-ink-muted">
               {activeDate}
             </p>
           )}
@@ -109,14 +109,9 @@ export function TodayDutiesCard({
                 key={mt.key}
                 className="flex min-h-[50px] items-center justify-between gap-2 py-2 first:pt-0.5 last:pb-0.5"
               >
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="text-base leading-none" aria-hidden="true">
-                    {mt.emoji}
-                  </span>
-                  <span className="truncate text-sm font-semibold text-ink">
-                    {t(mt.labelKey)}
-                  </span>
-                </div>
+                <span className="min-w-0 truncate text-[16px] font-semibold text-ink">
+                  {t(mt.labelKey)}
+                </span>
 
                 <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
                   {DUTY_KINDS.map((kind) => {
@@ -164,10 +159,10 @@ export function TodayDutiesCard({
         </div>
       )}
 
-      {/* Day Status Hint + 4-Color Count Summary Badges */}
-      <div className="space-y-2.5 border-t border-hairline-soft pt-3">
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-ink-secondary">
+      {/* Quiet Neutral 4-Role Count Summary Row */}
+      <div className="space-y-2.5 border-t border-hairline pt-4">
+        <div className="flex items-center justify-between gap-2 text-[13px]">
+          <span className="font-medium text-ink-muted">
             {dayTab === 'today' ? t('duties.myToday') : t('duties.myYesterday')}
           </span>
           {!anyDayChecked && (
@@ -179,24 +174,21 @@ export function TodayDutiesCard({
           {ROLE_KINDS.map((role) => {
             const count = data?.counts[role] ?? 0;
             return (
-              <Badge
+              <div
                 key={role}
-                tone={role}
-                size="md"
-                shape="tag"
-                className="h-auto w-full flex-col gap-0.5 py-2"
+                className="flex flex-col items-center rounded-[14px] bg-surface-muted py-2.5 text-center"
               >
-                <span className="text-[11px] font-medium opacity-90">
+                <span className="text-[12px] text-ink-muted">
                   {t(ROLE_META[role].labelKey)}
                 </span>
-                <span className="font-mono text-sm font-bold tabular-nums">
+                <span className="mt-0.5 text-[18px] font-bold text-ink">
                   {count}
                 </span>
-              </Badge>
+              </div>
             );
           })}
         </div>
       </div>
-    </Card>
+    </section>
   );
 }

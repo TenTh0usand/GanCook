@@ -10,19 +10,15 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const VARIANT_CLASSES: Record<CardVariant, string> = {
-  default:
-    'gc-card rounded-[20px] border border-transparent bg-surface shadow-[var(--shadow-elev-1)]',
-  tonal:
-    'gc-card rounded-[20px] border border-brand-wash-border bg-brand-wash/75 shadow-[var(--sheen-top)]',
-  inset:
-    'gc-card overflow-hidden rounded-[18px] border border-transparent bg-surface shadow-[var(--shadow-elev-1)] divide-y divide-hairline',
-  dark:
-    'gc-hero rounded-[22px] border border-white/10 bg-hero-dark text-[var(--ink-on-dark)] shadow-[var(--shadow-elev-1)]',
+  default: 'rounded-[20px] bg-surface-muted/65',
+  tonal: 'rounded-[22px] bg-surface-muted',
+  inset: 'overflow-hidden border-y border-hairline bg-transparent divide-y divide-hairline',
+  dark: 'rounded-[24px] bg-hero-dark text-[var(--ink-on-dark)]',
 };
 
 const PAD_CLASSES: Record<NonNullable<CardProps['padding']>, string> = {
   none: '',
-  sm: 'p-3',
+  sm: 'p-3.5',
   md: 'p-4',
   lg: 'p-5',
 };
@@ -42,7 +38,7 @@ export function Card({
         VARIANT_CLASSES[variant],
         PAD_CLASSES[padding],
         interactive &&
-          'gc-lift transition-[box-shadow,transform,border-color] duration-150 ease-[var(--ease-out)] hover:shadow-[var(--shadow-elev-hover)] active:scale-[0.985]',
+          'transition-[background-color,transform] duration-150 ease-[var(--ease-out)] hover:bg-surface-hover/70 active:scale-[0.985]',
         className,
       )}
       {...rest}
@@ -60,7 +56,7 @@ export function CardRow({
   return (
     <div
       className={cn(
-        'flex min-h-[52px] items-center justify-between gap-3 px-4 py-3',
+        'flex min-h-[54px] items-center justify-between gap-3 py-3',
         className,
       )}
       {...rest}
@@ -80,8 +76,8 @@ export function CardRowButton({
     <button
       type={type}
       className={cn(
-        'flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left',
-        'transition-[background-color] duration-100 ease-[var(--ease-out)] hover:bg-surface-hover active:bg-surface-muted',
+        'flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 py-3 text-left',
+        'transition-colors duration-100 ease-[var(--ease-out)] active:opacity-70',
         'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--border-focus)]',
         className,
       )}

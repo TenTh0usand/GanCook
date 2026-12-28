@@ -44,9 +44,9 @@ const ACCENT_OPTIONS: ReadonlyArray<{
   labelKey: string;
   swatchVar: string;
 }> = [
-  { value: 'amber', labelKey: 'me.themeAmber', swatchVar: 'var(--gc-amber-400)' },
-  { value: 'green', labelKey: 'me.themeGreen', swatchVar: 'var(--gc-green-400)' },
-  { value: 'sky', labelKey: 'me.themeSky', swatchVar: 'var(--gc-blue-400)' },
+  { value: 'amber', labelKey: 'me.themeAmber', swatchVar: 'var(--gc-orange-light)' },
+  { value: 'green', labelKey: 'me.themeGreen', swatchVar: 'var(--gc-cook-solid)' },
+  { value: 'sky', labelKey: 'me.themeSky', swatchVar: 'var(--gc-clean-solid)' },
 ];
 
 export default function MePage() {
@@ -203,51 +203,45 @@ export default function MePage() {
     <div className="space-y-4">
       <PageHeader title={t('me.title')} subtitle={familyName} />
 
-      {/* Profile Hero Card */}
-      <Card
-        padding="lg"
-        className="shadow-[var(--sheen-top),var(--shadow-elev-1)]"
-      >
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={() => setEditProfileOpen(true)}
-            aria-label={t('profile.title')}
-            className="shrink-0 cursor-pointer rounded-full ring-2 ring-surface transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
-          >
-            <Avatar
-              name={user.name}
-              avatarPath={user.avatarPath}
-              size="xl"
-              className="shadow-[var(--shadow-elev-1)]"
-            />
-          </button>
+      {/* Profile Header — Flat Surface without Heavy Card Border */}
+      <section className="flex items-center gap-4 border-b border-hairline pb-5">
+        <button
+          type="button"
+          onClick={() => setEditProfileOpen(true)}
+          aria-label={t('profile.title')}
+          className="shrink-0 cursor-pointer rounded-full transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+        >
+          <Avatar
+            name={user.name}
+            avatarPath={user.avatarPath}
+            size="xl"
+          />
+        </button>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-xl font-bold tracking-[-0.02em] text-ink">
-                {user.name}
-              </h2>
-              {user.isAdmin && (
-                <Badge tone="brand" size="xs" icon={<ShieldIcon size={11} />}>
-                  {t('me.admin')}
-                </Badge>
-              )}
-            </div>
-            <p className="mt-0.5 truncate text-xs font-medium text-ink-muted">
-              {familyName}
-            </p>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h2 className="truncate text-[21px] font-bold tracking-[-0.02em] text-ink">
+              {user.name}
+            </h2>
+            {user.isAdmin && (
+              <span className="text-[13px] font-medium text-brand-text">
+                {t('me.admin')}
+              </span>
+            )}
           </div>
-
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setEditProfileOpen(true)}
-          >
-            {t('profile.title')}
-          </Button>
+          <p className="mt-0.5 truncate text-[13px] text-ink-muted">
+            {familyName}
+          </p>
         </div>
-      </Card>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => setEditProfileOpen(true)}
+        >
+          {t('profile.title')}
+        </Button>
+      </section>
 
       {/* Today / Yesterday Kitchen Duties & 4-Color Counts */}
       <TodayDutiesCard
@@ -257,11 +251,10 @@ export default function MePage() {
         onToggle={(date, slot, kind) => void handleToggleDuty(date, slot, kind)}
       />
 
-      {/* Appearance & Preferences Card */}
-      <Card className="space-y-5">
-        {/* Color Scheme (Light / Dark / System — zero flash, zero network) */}
-        <div className="space-y-2">
-          <div className="text-sm font-semibold text-ink">
+      {/* Appearance & Preferences — Flat Divided Section */}
+      <section className="space-y-5 border-t border-hairline pt-6">
+        <div className="space-y-2.5">
+          <div className="text-[14px] font-semibold text-ink">
             {t('me.colorScheme')}
           </div>
           <Segmented<ColorSchemePref>
@@ -289,14 +282,12 @@ export default function MePage() {
           />
         </div>
 
-        {/* 3 Accent Color Swatch Cards */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-sm font-semibold text-ink">
+        <div className="space-y-2.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-[14px] font-semibold text-ink">
               {t('me.theme')}
             </span>
-            <div className="h-px flex-1 bg-hairline-soft" aria-hidden="true" />
-            <span className="shrink-0 text-xs text-ink-muted">
+            <span className="text-[13px] text-ink-muted">
               {t('me.themeHint')}
             </span>
           </div>
@@ -310,43 +301,34 @@ export default function MePage() {
                   aria-pressed={active}
                   onClick={() => setAccent(opt.value)}
                   className={cn(
-                    'gc-lift flex min-h-[58px] cursor-pointer select-none flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5',
-                    'transition-[transform,border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
+                    'flex min-h-[54px] cursor-pointer select-none items-center justify-center gap-2 rounded-[15px] px-3 transition-colors duration-150 active:scale-[0.97]',
                     'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
                     active
-                      ? 'border-brand-strong bg-brand-wash/75 shadow-[var(--sheen-top),var(--shadow-elev-1)]'
-                      : 'border-hairline bg-surface shadow-[var(--sheen-top)] hover:border-hairline-strong hover:bg-surface-hover',
+                      ? 'bg-brand-wash font-semibold text-brand-text'
+                      : 'bg-surface-muted text-ink-muted hover:text-ink',
                   )}
                 >
                   <span
-                    className="flex size-6 items-center justify-center rounded-full shadow-inner outline outline-1 -outline-offset-1 outline-black/15"
+                    className="flex size-5 shrink-0 items-center justify-center rounded-full"
                     style={{ backgroundColor: opt.swatchVar }}
                   >
                     {active && (
                       <CheckIcon
-                        size={13}
-                        strokeWidth={2.6}
-                        className="text-brand-fg"
+                        size={12}
+                        strokeWidth={2.7}
+                        className="text-white"
                       />
                     )}
                   </span>
-                  <span
-                    className={cn(
-                      'text-xs font-semibold',
-                      active ? 'text-brand-wash-fg' : 'text-ink-secondary',
-                    )}
-                  >
-                    {t(opt.labelKey)}
-                  </span>
+                  <span className="text-[13px]">{t(opt.labelKey)}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Bilingual Instant Switch */}
-        <div className="space-y-2">
-          <div className="text-sm font-semibold text-ink">{t('me.language')}</div>
+        <div className="space-y-2.5">
+          <div className="text-[14px] font-semibold text-ink">{t('me.language')}</div>
           <Segmented<Locale>
             value={locale}
             onChange={setLocale}
@@ -358,7 +340,7 @@ export default function MePage() {
             ]}
           />
         </div>
-      </Card>
+      </section>
 
       {/* Personal Scoped API & Agent Access (Self-Serve for Every Member) */}
       <ApiAccessSection />
@@ -418,25 +400,10 @@ export default function MePage() {
         </CardRowButton>
       </Card>
 
-      {/* Compact System Info Footer */}
-      <Card padding="sm" className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-ink">
-              {t('update.title')}
-            </span>
-            <Badge tone="neutral" size="xs" className="font-mono tabular-nums">
-              v{version}
-            </Badge>
-            <Badge tone="brand" size="xs">
-              {t('update.editionBadge')}
-            </Badge>
-          </div>
-          <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
-            {t('update.edition')}
-          </p>
-        </div>
-      </Card>
+      {/* Quiet System Info Footer */}
+      <footer className="pt-2 text-center text-[12px] text-ink-muted">
+        {t('update.title')} · v{version} · {t('update.editionBadge')}
+      </footer>
 
       {/* Edit Profile Sheet */}
       <EditProfileSheet

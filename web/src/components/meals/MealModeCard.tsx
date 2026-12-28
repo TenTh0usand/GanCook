@@ -133,28 +133,10 @@ export function MealModeCard({
       <section
         aria-label={isOut ? t('outing.label') : t('detail.pick')}
         className={cn(
-          'gc-card relative overflow-hidden rounded-[20px] border p-4 shadow-[var(--shadow-elev-1)]',
-          'transition-[border-color] duration-300 ease-[var(--ease-out)]',
-          isOut ? 'border-[var(--role-out-border)] bg-surface' : 'border-brand-wash-border bg-surface',
+          'relative overflow-hidden rounded-[22px] p-4 transition-colors duration-300 ease-[var(--ease-out)]',
+          isOut ? 'bg-role-out-bg' : 'bg-surface-muted',
         )}
       >
-        {/* Home warm wash */}
-        <div
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute inset-0 bg-brand-wash/65 transition-opacity duration-[400ms] ease-[var(--ease-out)]',
-            isOut ? 'opacity-0' : 'opacity-100',
-          )}
-        />
-        {/* Outing berry-rose tonal wash */}
-        <div
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute inset-0 bg-role-out-bg/90 transition-opacity duration-[400ms] ease-[var(--ease-out)]',
-            isOut ? 'opacity-100' : 'opacity-0',
-          )}
-        />
-
         <div className="relative z-10 flex items-center gap-3">
           {/* Clickable 44x44 3D flip mode icon chip */}
           <button
@@ -166,13 +148,11 @@ export function MealModeCard({
             title={isOut ? t('mode.toHome') : t('mode.toOut')}
             style={{ perspective: '240px' }}
             className={cn(
-              'relative flex size-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-2xl border shadow-[var(--sheen-top)]',
-              'transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-out)]',
+              'relative flex size-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-[14px] bg-canvas',
+              'transition-[transform,color] duration-150 ease-[var(--ease-out)]',
               'not-disabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
               'disabled:opacity-60',
-              isOut
-                ? 'border-[var(--role-out-border)] bg-surface text-role-out'
-                : 'border-brand-wash-border bg-surface text-brand-text',
+              isOut ? 'text-role-out' : 'text-brand-text',
             )}
           >
             <AnimatePresence mode="wait" initial={false}>
