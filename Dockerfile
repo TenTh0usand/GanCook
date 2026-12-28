@@ -4,7 +4,7 @@
 FROM node:22-bookworm-slim AS web-builder
 WORKDIR /app/web
 RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml* ./
+COPY web/package.json web/pnpm-lock.yaml* web/pnpm-workspace.yaml* ./
 RUN --mount=type=cache,id=gancook-pnpm-store,target=/root/.local/share/pnpm/store \
     if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else npm install; fi
 COPY web/ ./
