@@ -576,22 +576,35 @@ pub async fn serve_file(
     fallback_mime: &str,
 ) -> AppResult<Option<ServedFile>> {
     if let Some(s3_key) = rel.strip_prefix("s3/") {
-        let live = {
+        // Fast path: if a public CDN/custom domain is configured (e.g. Cloudflare R2 publicBase),
+        // redirect directly without requiring the S3 secret key (preserves media display immediately
+        // after importing a backup before the admin re-enters the secret key for new uploads).
+        let (public_redirect, live) = {
             let conn = state.db.get()?;
-            load_live_s3(&conn, &state.config.auth_secret)?.1
+            let raw_s3 = get_setting(&conn, K_S3)?;
+            let parsed: S3Config = raw_s3
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            let norm = normalize_s3(parsed.clone());
+            if !norm.public_base.is_empty() {
+                let full_key = format!("{}{}", norm.prefix, s3_key);
+                let url = format!("{}/{}", norm.public_base, encode_s3_path(&full_key));
+                (Some(url), None)
+            } else {
+                let secret = decrypt_secret(
+                    get_setting(&conn, K_SECRET)?.as_deref(),
+                    &state.config.auth_secret,
+                );
+                (None, build_live_s3(parsed, secret))
+            }
         };
+        if let Some(url) = public_redirect {
+            return Ok(Some(ServedFile::Redirect { url }));
+        }
         let Some(live) = live else {
             return Ok(None);
         };
-        if !live.config.public_base.is_empty() {
-            let full_key = format!("{}{}", live.config.prefix, s3_key);
-            let url = format!(
-                "{}/{}",
-                live.config.public_base,
-                encode_s3_path(&full_key)
-            );
-            return Ok(Some(ServedFile::Redirect { url }));
-        }
         return match s3_get(&state.http, &live, s3_key).await {
             Ok((body, ct)) => Ok(Some(ServedFile::File {
                 body,
