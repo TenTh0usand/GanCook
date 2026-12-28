@@ -25,6 +25,7 @@ export interface AnimatedIconProps {
   strokeWidth?: number;
   duration?: number;
   isAnimated?: boolean;
+  duotone?: boolean;
   className?: string;
   fill?: string;
   style?: CSSProperties;
@@ -40,8 +41,18 @@ export interface IconTriggerOptions {
 }
 
 export const DEFAULT_ICON_SIZE = 20;
-export const DEFAULT_STROKE_WIDTH = 1.85;
+export const DEFAULT_STROKE_WIDTH = 1.75;
+export const DUOTONE_FILL_OPACITY = 0.14;
 export const ICON_EASE: [number, number, number, number] = [0.2, 0, 0, 1];
+
+export function duotoneFillProps(duotone?: boolean): {
+  fill?: string;
+  fillOpacity?: number;
+} {
+  return duotone
+    ? { fill: "currentColor", fillOpacity: DUOTONE_FILL_OPACITY }
+    : {};
+}
 
 /**
  * Anchors SVG child transforms to exact 24x24 viewBox coordinates across

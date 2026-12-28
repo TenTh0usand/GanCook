@@ -10,11 +10,11 @@ export interface AvatarProps {
 }
 
 const SIZE_CLASSES = {
-  xs: 'size-5 text-[10px]',
-  sm: 'size-7 text-xs',
-  md: 'size-9 text-sm',
-  lg: 'size-12 text-base',
-  xl: 'size-16 text-xl',
+  xs: 'size-[22px] text-[10px] leading-none',
+  sm: 'size-7 text-xs leading-none',
+  md: 'size-9 text-sm leading-none',
+  lg: 'size-12 text-base leading-none',
+  xl: 'size-16 text-xl leading-none',
 } as const;
 
 export function Avatar({ name, avatarPath, size = 'md', className }: AvatarProps) {
@@ -38,6 +38,10 @@ export function Avatar({ name, avatarPath, size = 'md', className }: AvatarProps
     );
   }
 
+  // On xs avatars (22px), render a single crisp initial so 2-char CJK names never clip in stacks
+  const rawInitials = getInitials(name);
+  const displayInitials = size === 'xs' ? Array.from(rawInitials)[0] ?? '?' : rawInitials;
+
   return (
     <span
       aria-label={name}
@@ -49,7 +53,7 @@ export function Avatar({ name, avatarPath, size = 'md', className }: AvatarProps
         className,
       )}
     >
-      {getInitials(name)}
+      {displayInitials}
     </span>
   );
 }
@@ -68,7 +72,13 @@ export function AvatarStack({
   const shown = users.slice(0, max);
   const extra = users.length - shown.length;
   return (
-    <div className={cn('inline-flex items-center -space-x-1.5', className)}>
+    <div
+      className={cn(
+        'inline-flex items-center',
+        size === 'xs' ? '-space-x-1' : '-space-x-1.5',
+        className,
+      )}
+    >
       {shown.map((u) => (
         <Avatar
           key={u.id}
@@ -82,7 +92,7 @@ export function AvatarStack({
         <span
           className={cn(
             'inline-flex items-center justify-center rounded-full bg-surface-muted font-mono font-semibold text-ink-secondary ring-2 ring-surface',
-            size === 'xs' ? 'size-5 text-[10px]' : 'size-7 text-[11px]',
+            size === 'xs' ? 'size-[22px] text-[10px]' : 'size-7 text-[11px]',
           )}
         >
           +{extra}

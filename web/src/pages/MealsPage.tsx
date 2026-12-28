@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { m, useReducedMotion } from 'motion/react';
 import { PageHeader } from '@/components/AppShell';
 import {
+  CalendarIcon,
   ClipboardListIcon,
   PlusIcon,
   SearchIcon,
@@ -18,6 +20,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
+import { DURATIONS, EASINGS } from '@/lib/motion';
 import { MEAL_TYPE_MAP } from '@/lib/roles';
 import type { MealListItem, MealType } from '@/lib/types';
 
@@ -34,6 +37,7 @@ const MEAL_TYPE_ALIASES: Record<MealType, readonly string[]> = {
 export default function MealsPage() {
   const { today, timezone } = useApp();
   const { locale, t } = useI18n();
+  const reduce = useReducedMotion();
 
   const [meals, setMeals] = useState<MealListItem[]>([]);
   const [serverToday, setServerToday] = useState<string>(today);
@@ -125,8 +129,8 @@ export default function MealsPage() {
         }
       />
 
-      {/* Instant Search + Date Filter + Kind Segmented Pill */}
-      <div className="space-y-2.5">
+      {/* Unified Filter Card: Search + Date (single calendar affordance) + Segmented */}
+      <div className="gc-card space-y-2 rounded-[20px] border border-transparent bg-surface p-2.5 shadow-[var(--shadow-elev-1)]">
         <search className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <span
@@ -155,14 +159,20 @@ export default function MealsPage() {
             )}
           </div>
 
-          <div className="relative w-[136px] shrink-0 sm:w-[152px]">
+          <div className="relative w-[134px] shrink-0 sm:w-[148px]">
             <Input
               type="date"
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value)}
               aria-label={t('meals.searchDate')}
-              className="px-2.5 font-mono text-xs tabular-nums"
+              className="relative ps-2.5 pe-8 font-mono text-xs tabular-nums [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
             />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 text-ink-muted"
+            >
+              <CalendarIcon size={14} />
+            </span>
           </div>
         </search>
 
@@ -179,7 +189,7 @@ export default function MealsPage() {
         />
 
         {hasFilter && !loading && (
-          <div className="flex items-center justify-between px-0.5 text-xs text-ink-muted">
+          <div className="flex items-center justify-between px-1 pt-0.5 text-xs text-ink-muted">
             <span className="font-medium tabular-nums">
               {t('meals.searchResult', { n: filteredMeals.length })}
             </span>
@@ -212,7 +222,7 @@ export default function MealsPage() {
         />
       ) : meals.length === 0 ? (
         <EmptyState
-          icon={<ClipboardListIcon size={22} />}
+          icon={<ClipboardListIcon size={22} duotone />}
           title={t('meals.emptyTitle')}
           description={t('meals.emptyDesc')}
           action={
@@ -240,22 +250,33 @@ export default function MealsPage() {
           {/* Upcoming Section */}
           {upcomingMeals.length > 0 && (
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between px-0.5">
-                <h2 className="text-[13px] font-bold tracking-[0.01em] text-ink-secondary">
+              <div className="flex items-center gap-2.5 px-0.5">
+                <h2 className="shrink-0 text-[13px] font-bold tracking-[0.01em] text-ink-secondary">
                   {locale === 'en' ? 'Upcoming' : '即将到来'}
                 </h2>
-                <span className="font-mono text-xs font-semibold tabular-nums text-ink-muted">
+                <span aria-hidden="true" className="h-px flex-1 bg-hairline-soft" />
+                <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
                   {upcomingMeals.length}
                 </span>
               </div>
               <div className="space-y-2.5">
-                {upcomingMeals.map((meal) => (
-                  <MealCard
+                {upcomingMeals.map((meal, idx) => (
+                  <m.div
                     key={meal.id}
-                    meal={meal}
-                    today={effectiveToday}
-                    timezone={timezone}
-                  />
+                    initial={reduce ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: DURATIONS.fast,
+                      delay: Math.min(idx * 0.04, 0.16),
+                      ease: EASINGS.out,
+                    }}
+                  >
+                    <MealCard
+                      meal={meal}
+                      today={effectiveToday}
+                      timezone={timezone}
+                    />
+                  </m.div>
                 ))}
               </div>
             </section>
@@ -264,23 +285,34 @@ export default function MealsPage() {
           {/* History Section */}
           {historyMeals.length > 0 && (
             <section className="space-y-2.5">
-              <div className="flex items-center justify-between px-0.5">
-                <h2 className="text-[13px] font-bold tracking-[0.01em] text-ink-secondary">
+              <div className="flex items-center gap-2.5 px-0.5">
+                <h2 className="shrink-0 text-[13px] font-bold tracking-[0.01em] text-ink-secondary">
                   {t('meals.history')}
                 </h2>
-                <span className="font-mono text-xs font-semibold tabular-nums text-ink-muted">
+                <span aria-hidden="true" className="h-px flex-1 bg-hairline-soft" />
+                <span className="shrink-0 rounded-full bg-surface-muted px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink-muted">
                   {historyMeals.length}
                 </span>
               </div>
               <div className="space-y-2.5">
-                {historyMeals.map((meal) => (
-                  <div key={meal.id} className="gc-cv-auto">
+                {historyMeals.map((meal, idx) => (
+                  <m.div
+                    key={meal.id}
+                    className="gc-cv-auto"
+                    initial={reduce || idx >= 6 ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      duration: DURATIONS.fast,
+                      delay: Math.min(idx * 0.04, 0.16),
+                      ease: EASINGS.out,
+                    }}
+                  >
                     <MealCard
                       meal={meal}
                       today={effectiveToday}
                       timezone={timezone}
                     />
-                  </div>
+                  </m.div>
                 ))}
               </div>
             </section>

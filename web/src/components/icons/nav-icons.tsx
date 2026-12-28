@@ -2,6 +2,7 @@ import { forwardRef } from "react";
 import { m, type Variants } from "motion/react";
 import {
   buildSvgBaseProps,
+  duotoneFillProps,
   ICON_EASE,
   useIconTrigger,
   viewBoxOrigin,
@@ -31,12 +32,19 @@ const houseDoorVariants: Variants = {
 
 export const HouseIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function HouseIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -46,6 +54,7 @@ export const HouseIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       >
         <m.path
           d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+          {...duo}
           variants={houseShellVariants}
           initial="normal"
           animate={controls}
@@ -86,12 +95,19 @@ const userShouldersVariants: Variants = {
 
 export const UserRoundIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function UserRoundIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -103,6 +119,7 @@ export const UserRoundIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           cx="12"
           cy="8"
           r="5"
+          {...duo}
           variants={userHeadVariants}
           initial="normal"
           animate={controls}
@@ -111,6 +128,7 @@ export const UserRoundIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
         />
         <m.path
           d="M20 21a8 8 0 0 0-16 0"
+          {...duo}
           variants={userShouldersVariants}
           initial="normal"
           animate={controls}
@@ -441,12 +459,19 @@ const keyVariants: Variants = {
 
 export const KeyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function KeyIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -463,7 +488,7 @@ export const KeyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
         >
           <path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" />
           <path d="m21 2-9.6 9.6" />
-          <circle cx="7.5" cy="15.5" r="5.5" />
+          <circle cx="7.5" cy="15.5" r="5.5" {...duo} />
         </m.g>
       </m.svg>
     );

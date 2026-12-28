@@ -200,10 +200,12 @@
     0 0 0 1px oklch(1 0 0 / 0.09)
   );
   --shadow-elev-1:
+    inset 0 1px 0 light-dark(oklch(1 0 0 / 0.85), oklch(1 0 0 / 0.06)),
     0 0 0 1px light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.08)),
     0 1px 2px -1px light-dark(oklch(0 0 0 / 0.06), oklch(0 0 0 / 0.35)),
     0 2px 4px 0 light-dark(oklch(0 0 0 / 0.04), oklch(0 0 0 / 0.25));
   --shadow-elev-hover:
+    inset 0 1px 0 light-dark(oklch(1 0 0 / 0.90), oklch(1 0 0 / 0.08)),
     0 0 0 1px light-dark(oklch(0 0 0 / 0.10), oklch(1 0 0 / 0.14)),
     0 2px 4px -1px light-dark(oklch(0 0 0 / 0.08), oklch(0 0 0 / 0.45)),
     0 4px 10px 0 light-dark(oklch(0 0 0 / 0.05), oklch(0 0 0 / 0.30));
@@ -423,6 +425,53 @@ p, li {
   display: flex;
   flex-wrap: wrap;
   flex-wrap: balance;
+}
+
+/* Masked editorial dot-grid backdrop (Modulify/Godly depth, Light & Dark safe) */
+.gc-dot-grid {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--ink-subtle) 34%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+  mask-image: radial-gradient(ellipse 78% 72% at 50% 34%, #000 35%, transparent 100%);
+}
+
+/* Soft warm culinary radial halo behind Hero / Login (restrained, zero neon) */
+.gc-hero-glow {
+  background: radial-gradient(
+    ellipse 64% 52% at 50% 0%,
+    color-mix(in srgb, var(--brand-solid) 16%, transparent) 0%,
+    transparent 74%
+  );
+}
+
+/* Shotreel concentric double-bezel stage frame (28px outer - 8px pad = 20px inner) */
+.gc-stage-bezel {
+  border-radius: 28px;
+  padding: 8px;
+  background: color-mix(in srgb, var(--bg-surface-muted) 72%, transparent);
+  box-shadow:
+    inset 0 0 0 1px var(--border-hairline),
+    var(--shadow-elev-1);
+}
+
+/* Sharper light & dark micro-chip surface + border legibility */
+.gc-micro-chip {
+  background-color: light-dark(
+    color-mix(in srgb, var(--bg-surface-muted) 78%, transparent),
+    oklch(1 0 0 / 0.06)
+  );
+  border-color: light-dark(var(--border-hairline), oklch(1 0 0 / 0.14));
+  color: light-dark(var(--ink-secondary), var(--gc-gray-300));
+}
+
+/* Subtle pointer-fine elevation lift (disabled on touch and reduced motion) */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .gc-lift:hover:not(:active) {
+    transform: translateY(-1.5px);
+  }
 }
 
 /* Subgrid-aligned landing feature cards (cascade fallback when subgrid unsupported) */

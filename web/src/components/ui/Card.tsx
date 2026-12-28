@@ -42,7 +42,7 @@ export function Card({
         VARIANT_CLASSES[variant],
         PAD_CLASSES[padding],
         interactive &&
-          'transition-[box-shadow,transform,border-color] duration-150 ease-[var(--ease-out)] hover:shadow-[var(--shadow-elev-hover)] active:scale-[0.985]',
+          'gc-lift transition-[box-shadow,transform,border-color] duration-150 ease-[var(--ease-out)] hover:shadow-[var(--shadow-elev-hover)] active:scale-[0.985]',
         className,
       )}
       {...rest}

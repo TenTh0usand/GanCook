@@ -2,6 +2,7 @@ import { forwardRef } from "react";
 import { m, type Variants } from "motion/react";
 import {
   buildSvgBaseProps,
+  duotoneFillProps,
   ICON_EASE,
   useIconTrigger,
   viewBoxOrigin,
@@ -30,12 +31,19 @@ const cameraLensVariants: Variants = {
 
 export const CameraIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function CameraIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -45,6 +53,7 @@ export const CameraIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       >
         <m.path
           d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"
+          {...duo}
           variants={cameraBodyVariants}
           initial="normal"
           animate={controls}
@@ -139,12 +148,19 @@ const crownVariants: Variants = {
 
 export const CrownIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function CrownIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -159,7 +175,10 @@ export const CrownIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           custom={duration}
           style={viewBoxOrigin(12, 16)}
         >
-          <path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" />
+          <path
+            d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"
+            {...duo}
+          />
           <path d="M5 21h14" />
         </m.g>
       </m.svg>
@@ -279,12 +298,19 @@ const radarOuterRingVariants: Variants = {
 
 export const RadarIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function RadarIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -292,6 +318,9 @@ export const RadarIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
       >
+        {duotone && (
+          <circle cx="12" cy="12" r="10" stroke="none" {...duo} />
+        )}
         <m.g
           variants={radarOuterRingVariants}
           initial="normal"
@@ -314,7 +343,7 @@ export const RadarIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           <path d="M12 18h.01" />
           <path d="M17.99 11.66A6 6 0 0 1 15.77 16.67" />
         </m.g>
-        <circle cx="12" cy="12" r="2" />
+        <circle cx="12" cy="12" r="2" {...duo} />
         <m.path
           d="m13.41 10.59 5.66-5.66"
           variants={radarSweepVariants}

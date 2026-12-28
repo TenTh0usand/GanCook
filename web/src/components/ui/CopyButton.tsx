@@ -13,7 +13,7 @@ export interface CopyButtonProps {
   className?: string;
 }
 
-async function copyTextSafe(text: string): Promise<boolean> {
+export async function copyTextSafe(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
@@ -39,7 +39,8 @@ async function copyTextSafe(text: string): Promise<boolean> {
 
 /**
  * Claude Docs copy-to-checkmark spring morph (grid-area 1/1 stack,
- * scale 0.25->1, blur 4px->0 gated by useReducedMotion()).
+ * scale 0.25->1, blur 4px->0 gated by useReducedMotion())
+ * plus one-shot .gc-glint shimmer confirmation on copy.
  */
 export function CopyButton({
   text,
@@ -51,11 +52,14 @@ export function CopyButton({
   const t = useT();
   const reduce = useReducedMotion();
   const [copied, setCopied] = useState(false);
+  const [glintActive, setGlintActive] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const glintTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (glintTimerRef.current !== null) window.clearTimeout(glintTimerRef.current);
     };
   }, []);
 
@@ -63,8 +67,11 @@ export function CopyButton({
     const ok = await copyTextSafe(text);
     if (!ok) return;
     setCopied(true);
+    setGlintActive(true);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (glintTimerRef.current !== null) window.clearTimeout(glintTimerRef.current);
     timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    glintTimerRef.current = window.setTimeout(() => setGlintActive(false), 720);
   };
 
   const hidden = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.25, filter: 'blur(4px)' };
@@ -83,6 +90,7 @@ export function CopyButton({
         'hover:border-hairline-strong focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
         size === 'sm' ? 'min-h-[34px] px-2.5 text-xs' : 'min-h-[var(--ctl-h-md)] px-3 text-sm',
         copied ? 'border-[var(--tone-success-border)] text-success' : 'text-ink-secondary hover:text-ink',
+        glintActive && 'gc-glint',
         className,
       )}
     >

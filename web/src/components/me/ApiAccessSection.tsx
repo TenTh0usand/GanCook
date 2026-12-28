@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import {
   CheckIcon,
   ChevronRightIcon,
   ClipboardListIcon,
+  CopyIcon,
   KeyIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -11,6 +12,7 @@ import {
   SparklesIcon,
   Trash2Icon,
   XIcon,
+  useIconHover,
 } from '@/components/icons';
 import {
   Badge,
@@ -191,11 +193,42 @@ function auditStatusLabelKey(status: string): string {
   return 'agent.status.error';
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to execCommand fallback for plain HTTP LAN
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function hasActiveTextSelection(): boolean {
+  if (typeof window === 'undefined') return false;
+  const sel = window.getSelection();
+  return Boolean(sel && sel.toString().length > 0);
+}
+
 export function ApiAccessSection() {
   const { timezone, user, familyName } = useApp();
   const { locale, t } = useI18n();
   const toast = useToast();
   const reduceMotion = useReducedMotion();
+  const createBtnHover = useIconHover<HTMLButtonElement>();
 
   const [tokens, setTokens] = useState<ScopedApiTokenItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AgentAuditLogItem[]>([]);
@@ -219,11 +252,39 @@ export function ApiAccessSection() {
     item: ScopedApiTokenItem;
   } | null>(null);
   const [connectTab, setConnectTab] = useState<ConnectTab>('prompt');
+  // Click-to-copy shimmer micro-craft state for token & code snippet containers
+  const [tokenBoxCopied, setTokenBoxCopied] = useState(false);
+  const [tokenBoxSeq, setTokenBoxSeq] = useState(0);
+  const tokenBoxTimerRef = useRef<number | null>(null);
+
+  const [snippetCopied, setSnippetCopied] = useState(false);
+  const [snippetSeq, setSnippetSeq] = useState(0);
+  const snippetTimerRef = useRef<number | null>(null);
+
   // Optional client-only quick-fill fields (NEVER sent to GanCook server)
   const [fillOpen, setFillOpen] = useState(false);
   const [localLlmKey, setLocalLlmKey] = useState('');
   const [localTgToken, setLocalTgToken] = useState('');
   const [localTgUid, setLocalTgUid] = useState('');
+
+  useEffect(() => {
+    return () => {
+      if (tokenBoxTimerRef.current !== null) {
+        window.clearTimeout(tokenBoxTimerRef.current);
+      }
+      if (snippetTimerRef.current !== null) {
+        window.clearTimeout(snippetTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setSnippetCopied(false);
+    if (snippetTimerRef.current !== null) {
+      window.clearTimeout(snippetTimerRef.current);
+      snippetTimerRef.current = null;
+    }
+  }, [connectTab, freshToken?.token]);
 
   // Expanded scope tags per token row
   const [expandedTokenId, setExpandedTokenId] = useState<string | null>(null);
@@ -450,6 +511,34 @@ export function ApiAccessSection() {
     ].join('\n');
   }, [apiOrigin, connectTab, familyName, freshToken, localLlmKey, localTgToken, localTgUid, locale, t, user?.name]);
 
+  const handleCopyTokenBox = async () => {
+    if (!freshToken || hasActiveTextSelection()) return;
+    const ok = await copyTextToClipboard(freshToken.token);
+    if (!ok) return;
+    setTokenBoxCopied(true);
+    setTokenBoxSeq((s) => s + 1);
+    if (tokenBoxTimerRef.current !== null) {
+      window.clearTimeout(tokenBoxTimerRef.current);
+    }
+    tokenBoxTimerRef.current = window.setTimeout(() => {
+      setTokenBoxCopied(false);
+    }, 1500);
+  };
+
+  const handleCopySnippetBox = async () => {
+    if (!quickConnectSnippet || hasActiveTextSelection()) return;
+    const ok = await copyTextToClipboard(quickConnectSnippet);
+    if (!ok) return;
+    setSnippetCopied(true);
+    setSnippetSeq((s) => s + 1);
+    if (snippetTimerRef.current !== null) {
+      window.clearTimeout(snippetTimerRef.current);
+    }
+    snippetTimerRef.current = window.setTimeout(() => {
+      setSnippetCopied(false);
+    }, 1500);
+  };
+
   const quickConnectHintKey =
     connectTab === 'prompt'
       ? 'agent.promptHint'
@@ -458,6 +547,15 @@ export function ApiAccessSection() {
         : connectTab === 'cli'
           ? 'agent.cliHint'
           : 'agent.tgHint';
+
+  const snippetTagLabel =
+    connectTab === 'prompt'
+      ? 'AGENT PROMPT'
+      : connectTab === 'mcp'
+        ? 'MCP JSON'
+        : connectTab === 'cli'
+          ? 'SHELL CLI'
+          : 'DOCKER .ENV';
 
   const recentLogs = useMemo(() => auditLogs.slice(0, 10), [auditLogs]);
 
@@ -468,8 +566,8 @@ export function ApiAccessSection() {
         <div className="space-y-3 px-4 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-3">
-              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-wash text-brand-text shadow-[var(--sheen-top)]">
-                <KeyIcon size={17} />
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-brand-wash-border bg-brand-wash text-brand-text shadow-[var(--sheen-top)]">
+                <KeyIcon size={17} duotone />
               </span>
               <div className="min-w-0">
                 <h2 className="text-[16px] font-semibold leading-6 tracking-[-0.015em] text-ink">
@@ -485,8 +583,9 @@ export function ApiAccessSection() {
               variant="brand"
               size="sm"
               className="shrink-0"
-              leadingIcon={<PlusIcon size={14} />}
+              leadingIcon={<PlusIcon ref={createBtnHover.ref} size={14} />}
               onClick={openCreateSheet}
+              {...createBtnHover.triggerProps}
             >
               {t('agent.createBtn')}
             </Button>
@@ -538,12 +637,48 @@ export function ApiAccessSection() {
                   </button>
                 </div>
 
-                {/* Plaintext Token Copy Box */}
-                <div className="flex items-center gap-2 rounded-xl border border-brand-wash-border bg-brand-wash/45 p-2.5">
-                  <code className="min-w-0 flex-1 break-all font-mono text-xs font-semibold text-ink">
-                    {freshToken.token}
-                  </code>
-                  <CopyButton text={freshToken.token} label={t('common.copy')} />
+                {/* Clickable-to-Copy Plaintext Token Box with Shimmer Sweep */}
+                <div
+                  className={cn(
+                    'relative flex items-center gap-2 overflow-hidden rounded-xl border p-2.5',
+                    'transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)]',
+                    tokenBoxCopied
+                      ? 'border-[var(--tone-success-border)] bg-success-bg/55'
+                      : 'border-brand-wash-border bg-brand-wash/45 hover:border-brand-strong/70',
+                  )}
+                >
+                  {tokenBoxCopied && (
+                    <span
+                      key={`tok-glint-${tokenBoxSeq}`}
+                      aria-hidden="true"
+                      className="gc-glint pointer-events-none absolute inset-0"
+                    />
+                  )}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label={
+                      tokenBoxCopied ? t('common.copied') : t('common.copy')
+                    }
+                    onClick={() => void handleCopyTokenBox()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void handleCopyTokenBox();
+                      }
+                    }}
+                    className="relative z-10 min-w-0 flex-1 cursor-pointer rounded-md py-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+                  >
+                    <code className="block break-all font-mono text-xs font-semibold text-ink">
+                      {freshToken.token}
+                    </code>
+                  </div>
+                  <div className="relative z-10 shrink-0">
+                    <CopyButton
+                      text={freshToken.token}
+                      label={tokenBoxCopied ? t('common.copied') : t('common.copy')}
+                    />
+                  </div>
                 </div>
 
                 {/* Quick Connect Tabs (Agent Prompt / MCP / CLI / Docker .env) */}
@@ -656,9 +791,80 @@ export function ApiAccessSection() {
                     </div>
                   )}
 
-                  <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-hairline-soft bg-hero-dark p-3 font-mono text-[11px] leading-relaxed text-[var(--ink-on-dark)]">
-                    <code>{quickConnectSnippet}</code>
-                  </pre>
+                  {/* Click-to-Copy Interactive Snippet Box (preserves drag selection + one-shot .gc-glint shimmer) */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label={
+                      snippetCopied
+                        ? t('common.copied')
+                        : `${t('common.copy')} ${snippetTagLabel}`
+                    }
+                    onClick={() => void handleCopySnippetBox()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void handleCopySnippetBox();
+                      }
+                    }}
+                    className={cn(
+                      'group/code relative cursor-pointer overflow-hidden rounded-xl border bg-hero-dark',
+                      'transition-[border-color,box-shadow] duration-150 ease-[var(--ease-out)]',
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+                      snippetCopied
+                        ? 'border-[var(--tone-success-solid)] shadow-[0_0_0_1px_color-mix(in_srgb,var(--tone-success-solid)_35%,transparent)]'
+                        : 'border-white/12 hover:border-brand/60 hover:shadow-[0_0_0_1px_color-mix(in_srgb,var(--brand-solid)_22%,transparent)]',
+                    )}
+                  >
+                    {snippetCopied && (
+                      <span
+                        key={`snippet-glint-${snippetSeq}`}
+                        aria-hidden="true"
+                        className="gc-glint pointer-events-none absolute inset-0 z-20"
+                      />
+                    )}
+
+                    {/* Micro Terminal Header Bar */}
+                    <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-3 py-1.5">
+                      <span className="font-mono text-[10px] font-semibold tracking-[0.04em] text-[var(--ink-on-dark-muted)]">
+                        {snippetTagLabel}
+                      </span>
+
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {snippetCopied ? (
+                          <m.span
+                            key="snippet-copied"
+                            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+                            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                            transition={SPRINGS.snappy}
+                            className="inline-flex items-center gap-1 rounded-full bg-success-bg/90 px-2 py-0.5 text-[10px] font-semibold text-success"
+                          >
+                            <CheckIcon size={11} strokeWidth={2.5} />
+                            <span>{t('common.copied')}</span>
+                          </m.span>
+                        ) : (
+                          <m.span
+                            key="snippet-idle"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: DURATIONS.instant }}
+                            className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--ink-on-dark-muted)] transition-colors duration-150 group-hover/code:text-[var(--ink-on-dark)]"
+                          >
+                            <CopyIcon size={11} />
+                            <span>
+                              {locale === 'zh' ? '点击整块复制' : 'Click to copy'}
+                            </span>
+                          </m.span>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--ink-on-dark)]">
+                      <code>{quickConnectSnippet}</code>
+                    </pre>
+                  </div>
                 </div>
               </div>
             </m.div>
@@ -667,21 +873,20 @@ export function ApiAccessSection() {
 
         {/* 3. Active Personal Tokens List */}
         <div className="space-y-3 px-4 py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold tracking-[0.01em] text-ink-secondary">
-                {t('agent.activeTokens')}
-              </span>
-              <Badge tone="neutral" size="xs" className="font-mono tabular-nums">
-                {tokens.length}
-              </Badge>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <span className="shrink-0 text-xs font-semibold tracking-[0.01em] text-ink-secondary">
+              {t('agent.activeTokens')}
+            </span>
+            <Badge tone="neutral" size="xs" className="font-mono tabular-nums">
+              {tokens.length}
+            </Badge>
+            <div className="h-px flex-1 bg-hairline-soft" aria-hidden="true" />
             <button
               type="button"
               aria-label={t('common.retry')}
               disabled={refreshing}
               onClick={() => void loadData(true)}
-              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink disabled:opacity-45"
+              className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink disabled:opacity-45"
             >
               <RefreshCwIcon
                 size={14}
@@ -817,8 +1022,8 @@ export function ApiAccessSection() {
             className="flex min-h-[50px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-100 hover:bg-surface-hover active:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-ink-secondary">
-                <ClipboardListIcon size={14} />
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-surface-muted/85 text-ink-secondary shadow-[var(--sheen-top)]">
+                <ClipboardListIcon size={15} duotone />
               </span>
               <span className="truncate text-xs font-semibold text-ink">
                 {t('agent.activityTitle')}
@@ -975,11 +1180,11 @@ export function ApiAccessSection() {
                     aria-pressed={active}
                     onClick={() => handleSelectPreset(presetKey)}
                     className={cn(
-                      'flex w-full cursor-pointer items-start gap-3 rounded-2xl border p-3.5 text-left',
+                      'gc-lift flex w-full cursor-pointer items-start gap-3 rounded-2xl border p-3.5 text-left',
                       'transition-[transform,border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.985]',
                       'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
                       active
-                        ? 'border-brand-strong bg-brand-wash/65 shadow-[var(--shadow-elev-1)]'
+                        ? 'border-brand-strong bg-brand-wash/65 shadow-[var(--sheen-top),var(--shadow-elev-1)]'
                         : 'border-hairline bg-surface hover:border-hairline-strong hover:bg-surface-hover',
                     )}
                   >

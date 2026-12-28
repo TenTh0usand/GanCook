@@ -9,6 +9,7 @@ import {
   SettingsIcon,
   ShieldIcon,
   SunIcon,
+  useIconHover,
 } from '@/components/icons';
 import { PageHeader } from '@/components/AppShell';
 import { ApiAccessSection } from '@/components/me/ApiAccessSection';
@@ -83,6 +84,10 @@ export default function MePage() {
   const [pinSubmitting, setPinSubmitting] = useState(false);
 
   const [loggingOut, setLoggingOut] = useState(false);
+
+  const pinRowHover = useIconHover<HTMLButtonElement>();
+  const adminRowHover = useIconHover<HTMLButtonElement>();
+  const logoutRowHover = useIconHover<HTMLButtonElement>();
 
   const loadDuties = useCallback(async () => {
     try {
@@ -199,13 +204,16 @@ export default function MePage() {
       <PageHeader title={t('me.title')} subtitle={familyName} />
 
       {/* Profile Hero Card */}
-      <Card padding="lg">
+      <Card
+        padding="lg"
+        className="shadow-[var(--sheen-top),var(--shadow-elev-1)]"
+      >
         <div className="flex items-center gap-4">
           <button
             type="button"
             onClick={() => setEditProfileOpen(true)}
             aria-label={t('profile.title')}
-            className="shrink-0 cursor-pointer rounded-full transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+            className="shrink-0 cursor-pointer rounded-full ring-2 ring-surface transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             <Avatar
               name={user.name}
@@ -283,11 +291,14 @@ export default function MePage() {
 
         {/* 3 Accent Color Swatch Cards */}
         <div className="space-y-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold text-ink">
+          <div className="flex items-center gap-2">
+            <span className="shrink-0 text-sm font-semibold text-ink">
               {t('me.theme')}
             </span>
-            <span className="text-xs text-ink-muted">{t('me.themeHint')}</span>
+            <div className="h-px flex-1 bg-hairline-soft" aria-hidden="true" />
+            <span className="shrink-0 text-xs text-ink-muted">
+              {t('me.themeHint')}
+            </span>
           </div>
           <div className="grid grid-cols-3 gap-2.5">
             {ACCENT_OPTIONS.map((opt) => {
@@ -299,12 +310,12 @@ export default function MePage() {
                   aria-pressed={active}
                   onClick={() => setAccent(opt.value)}
                   className={cn(
-                    'flex min-h-[56px] cursor-pointer select-none flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5',
+                    'gc-lift flex min-h-[58px] cursor-pointer select-none flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5',
                     'transition-[transform,border-color,background-color,box-shadow] duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
                     'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
                     active
-                      ? 'border-brand-strong bg-brand-wash/75 shadow-[var(--shadow-elev-1)]'
-                      : 'border-hairline bg-surface hover:border-hairline-strong hover:bg-surface-hover',
+                      ? 'border-brand-strong bg-brand-wash/75 shadow-[var(--sheen-top),var(--shadow-elev-1)]'
+                      : 'border-hairline bg-surface shadow-[var(--sheen-top)] hover:border-hairline-strong hover:bg-surface-hover',
                   )}
                 >
                   <span
@@ -354,10 +365,10 @@ export default function MePage() {
 
       {/* Account & Operations Inset Card */}
       <Card variant="inset">
-        <CardRowButton onClick={openChangePin}>
+        <CardRowButton onClick={openChangePin} {...pinRowHover.triggerProps}>
           <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-surface-muted text-ink-secondary">
-              <KeyIcon size={17} />
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-hairline bg-surface-muted/85 text-ink-secondary shadow-[var(--sheen-top)]">
+              <KeyIcon ref={pinRowHover.ref} size={17} duotone />
             </span>
             <span className="text-sm font-semibold text-ink">
               {t('me.changePassword')}
@@ -367,10 +378,13 @@ export default function MePage() {
         </CardRowButton>
 
         {user.isAdmin && (
-          <CardRowButton onClick={() => navigate('/admin')}>
+          <CardRowButton
+            onClick={() => navigate('/admin')}
+            {...adminRowHover.triggerProps}
+          >
             <div className="flex items-center gap-3">
-              <span className="flex size-9 items-center justify-center rounded-xl bg-brand-wash text-brand-text">
-                <ShieldIcon size={17} />
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-brand-wash-border bg-brand-wash text-brand-text shadow-[var(--sheen-top)]">
+                <ShieldIcon ref={adminRowHover.ref} size={17} />
               </span>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-ink">
@@ -391,10 +405,11 @@ export default function MePage() {
           disabled={loggingOut}
           onClick={() => void handleLogout()}
           className="text-danger hover:bg-danger-bg/60"
+          {...logoutRowHover.triggerProps}
         >
           <div className="flex items-center gap-3">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-danger-bg text-danger">
-              <LogOutIcon size={17} />
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-[var(--tone-danger-border)] bg-danger-bg text-danger shadow-[var(--sheen-top)]">
+              <LogOutIcon ref={logoutRowHover.ref} size={17} />
             </span>
             <span className="text-sm font-semibold text-danger">
               {t('me.logout')}

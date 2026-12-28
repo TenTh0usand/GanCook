@@ -1,5 +1,5 @@
 import React from 'react';
-import { m } from 'motion/react';
+import { m, useReducedMotion } from 'motion/react';
 import { cn } from '@/lib/format';
 import { SPRINGS } from '@/lib/motion';
 
@@ -31,6 +31,8 @@ export function Segmented<T extends string>({
   fullWidth = true,
   className,
 }: SegmentedProps<T>) {
+  const reduce = useReducedMotion();
+
   return (
     <div
       role="tablist"
@@ -64,7 +66,7 @@ export function Segmented<T extends string>({
             {active && (
               <m.span
                 layoutId={layoutId}
-                transition={SPRINGS.gentle}
+                transition={reduce ? { duration: 0 } : SPRINGS.gentle}
                 className="absolute inset-0 rounded-full bg-surface shadow-[var(--shadow-elev-1)]"
               />
             )}

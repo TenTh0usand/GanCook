@@ -82,7 +82,18 @@ export default function DishesPage() {
       <PageHeader
         title={t('dishes.title')}
         subtitle={
-          menu ? t('dishes.count', { n: activeDishes.length }) : undefined
+          menu ? (
+            <span className="mt-0.5 inline-flex flex-wrap items-center gap-1.5">
+              <Badge tone="brand" size="xs" className="font-mono tabular-nums">
+                {t('dishes.countActive', { n: activeDishes.length })}
+              </Badge>
+              {archivedDishes.length > 0 && (
+                <Badge tone="neutral" size="xs" className="font-mono tabular-nums">
+                  {t('dishes.countArchived', { n: archivedDishes.length })}
+                </Badge>
+              )}
+            </span>
+          ) : undefined
         }
         right={
           <Button
@@ -112,7 +123,7 @@ export default function DishesPage() {
         />
       ) : activeDishes.length === 0 && archivedDishes.length === 0 ? (
         <EmptyState
-          icon={<UtensilsIcon size={22} />}
+          icon={<UtensilsIcon size={22} duotone />}
           title={t('dishes.emptyTitle')}
           description={t('dishes.emptyDesc')}
           action={
@@ -134,9 +145,9 @@ export default function DishesPage() {
             segmentedLayoutId="dishes-menu-mode"
           />
 
-          {/* Collapsible Archived Dishes Section */}
+          {/* Smooth Collapsible Archived Dishes Section */}
           {archivedDishes.length > 0 && (
-            <section className="rounded-[18px] border border-hairline bg-surface/75 overflow-hidden">
+            <section className="overflow-hidden rounded-[18px] border border-hairline bg-surface/75 shadow-[var(--shadow-card)]">
               <button
                 type="button"
                 aria-expanded={archivedExpanded}
@@ -153,7 +164,7 @@ export default function DishesPage() {
                 </div>
                 <span
                   className={cn(
-                    'text-ink-muted transition-transform duration-200 ease-[var(--ease-out)]',
+                    'text-ink-muted transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
                     archivedExpanded && 'rotate-90',
                   )}
                 >
@@ -161,49 +172,65 @@ export default function DishesPage() {
                 </span>
               </button>
 
-              {archivedExpanded && (
-                <div className="grid grid-cols-1 gap-2 border-t border-hairline-soft p-3 sm:grid-cols-2">
-                  {archivedDishes.map((dish) => {
-                    const imgSrc = uploadUrl(dish.imagePath);
-                    return (
-                      <button
-                        key={dish.id}
-                        type="button"
-                        onClick={() => openEdit(dish)}
-                        className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-hairline bg-surface p-2.5 text-left opacity-75 transition-[opacity,border-color,transform] duration-150 hover:border-hairline-strong hover:opacity-100 active:scale-[0.985]"
-                      >
-                        <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-surface-muted">
-                          {imgSrc ? (
-                            <img
-                              src={imgSrc}
-                              alt={dish.name}
-                              loading="lazy"
-                              className="h-full w-full object-cover grayscale outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-ink-subtle">
-                              <UtensilsIcon size={16} />
-                            </div>
+              <div
+                aria-hidden={!archivedExpanded}
+                className={cn(
+                  'grid transition-[grid-template-rows,opacity] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none',
+                  archivedExpanded
+                    ? 'grid-rows-[1fr] opacity-100'
+                    : 'grid-rows-[0fr] opacity-0',
+                )}
+              >
+                <div className="overflow-hidden">
+                  <div className="grid grid-cols-1 gap-2 border-t border-hairline-soft p-3 sm:grid-cols-2">
+                    {archivedDishes.map((dish) => {
+                      const imgSrc = uploadUrl(dish.imagePath);
+                      return (
+                        <button
+                          key={dish.id}
+                          type="button"
+                          tabIndex={archivedExpanded ? 0 : -1}
+                          onClick={() => openEdit(dish)}
+                          className={cn(
+                            'gc-lift flex w-full cursor-pointer items-center gap-3 rounded-xl border bg-surface p-2.5 text-left opacity-75 transition-[opacity,border-color,transform] duration-150 hover:border-hairline-strong hover:opacity-100 active:scale-[0.985]',
+                            dish.pinned
+                              ? 'border-brand-wash-border/70'
+                              : 'border-hairline',
                           )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-ink">
-                            {dish.name}
-                          </p>
-                          <p className="font-mono text-[11px] tabular-nums text-ink-muted">
-                            {dish.cookTotal > 0
-                              ? t('dish.cookedN', { n: dish.cookTotal })
-                              : t('dish.cookedNone')}
-                          </p>
-                        </div>
-                        <Badge tone="neutral" size="xs">
-                          {t('dishform.restore')}
-                        </Badge>
-                      </button>
-                    );
-                  })}
+                        >
+                          <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-surface-muted">
+                            {imgSrc ? (
+                              <img
+                                src={imgSrc}
+                                alt={dish.name}
+                                loading="lazy"
+                                className="h-full w-full object-cover grayscale outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-ink-subtle">
+                                <UtensilsIcon size={16} />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-ink">
+                              {dish.name}
+                            </p>
+                            <p className="font-mono text-[11px] tabular-nums text-ink-muted">
+                              {dish.cookTotal > 0
+                                ? t('dish.cookedN', { n: dish.cookTotal })
+                                : t('dish.cookedNone')}
+                            </p>
+                          </div>
+                          <Badge tone="neutral" size="xs">
+                            {t('dishform.restore')}
+                          </Badge>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
+              </div>
             </section>
           )}
         </div>

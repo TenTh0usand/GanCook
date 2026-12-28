@@ -2,6 +2,8 @@ export {
   buildSvgBaseProps,
   DEFAULT_ICON_SIZE,
   DEFAULT_STROKE_WIDTH,
+  DUOTONE_FILL_OPACITY,
+  duotoneFillProps,
   ICON_EASE,
   useIconHover,
   useIconTrigger,

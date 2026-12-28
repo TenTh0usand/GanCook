@@ -2,6 +2,7 @@ import { forwardRef } from "react";
 import { m, type Variants } from "motion/react";
 import {
   buildSvgBaseProps,
+  duotoneFillProps,
   ICON_EASE,
   useIconTrigger,
   viewBoxOrigin,
@@ -30,12 +31,19 @@ const storeBaseVariants: Variants = {
 
 export const StoreIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function StoreIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -50,7 +58,7 @@ export const StoreIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           custom={duration}
           style={viewBoxOrigin(12, 22)}
         >
-          <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+          <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" {...duo} />
           <path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4" />
         </m.g>
         <m.g
@@ -60,9 +68,15 @@ export const StoreIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           custom={duration}
           style={viewBoxOrigin(12, 8)}
         >
-          <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7" />
+          <path
+            d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"
+            {...duo}
+          />
           <path d="M2 7h20" />
-          <path d="M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7" />
+          <path
+            d="M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"
+            {...duo}
+          />
         </m.g>
       </m.svg>
     );
@@ -149,12 +163,19 @@ const knifeVariants: Variants = {
 
 export const UtensilsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function UtensilsIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -169,11 +190,12 @@ export const UtensilsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           custom={duration}
           style={viewBoxOrigin(7, 22)}
         >
-          <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" />
+          <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" {...duo} />
           <path d="M7 2v20" />
         </m.g>
         <m.path
           d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"
+          {...duo}
           variants={knifeVariants}
           initial="normal"
           animate={controls}
@@ -218,12 +240,19 @@ export const ClipboardListIcon = forwardRef<
   AnimatedIconHandle,
   AnimatedIconProps
 >(function ClipboardListIcon(props, ref) {
-  const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+  const {
+    duration = 1,
+    isAnimated = true,
+    duotone = false,
+    onMouseEnter,
+    onMouseLeave,
+  } = props;
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
     { onMouseEnter, onMouseLeave },
   );
+  const duo = duotoneFillProps(duotone);
 
   return (
     <m.svg
@@ -244,7 +273,10 @@ export const ClipboardListIcon = forwardRef<
         custom={duration}
         style={viewBoxOrigin(12, 4)}
       />
-      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+      <path
+        d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
+        {...duo}
+      />
       <m.path
         d="M8 11h.01"
         variants={listLine1Variants}
@@ -304,12 +336,19 @@ export const ShoppingBasketIcon = forwardRef<
   AnimatedIconHandle,
   AnimatedIconProps
 >(function ShoppingBasketIcon(props, ref) {
-  const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+  const {
+    duration = 1,
+    isAnimated = true,
+    duotone = false,
+    onMouseEnter,
+    onMouseLeave,
+  } = props;
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
     { onMouseEnter, onMouseLeave },
   );
+  const duo = duotoneFillProps(duotone);
 
   return (
     <m.svg
@@ -335,7 +374,10 @@ export const ShoppingBasketIcon = forwardRef<
         style={viewBoxOrigin(12, 15)}
       >
         <path d="M2 11h20" />
-        <path d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4" />
+        <path
+          d="m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4"
+          {...duo}
+        />
         <path d="M4.5 15.5h15" />
         <path d="m15 11-1 9" />
         <path d="m9 11 1 9" />
@@ -358,12 +400,19 @@ const chefHatVariants: Variants = {
 
 export const ChefHatIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function ChefHatIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -378,7 +427,10 @@ export const ChefHatIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           custom={duration}
           style={viewBoxOrigin(12, 17)}
         >
-          <path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z" />
+          <path
+            d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"
+            {...duo}
+          />
           <path d="M6 17h12" />
         </m.g>
       </m.svg>
@@ -468,12 +520,19 @@ export const ChartBarBigIcon = forwardRef<
   AnimatedIconHandle,
   AnimatedIconProps
 >(function ChartBarBigIcon(props, ref) {
-  const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+  const {
+    duration = 1,
+    isAnimated = true,
+    duotone = false,
+    onMouseEnter,
+    onMouseLeave,
+  } = props;
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
     { onMouseEnter, onMouseLeave },
   );
+  const duo = duotoneFillProps(duotone);
 
   return (
     <m.svg
@@ -488,6 +547,7 @@ export const ChartBarBigIcon = forwardRef<
         width="3"
         height="6"
         rx="1"
+        {...duo}
         variants={bar1Variants}
         initial="normal"
         animate={controls}
@@ -500,6 +560,7 @@ export const ChartBarBigIcon = forwardRef<
         width="3"
         height="12"
         rx="1"
+        {...duo}
         variants={bar2Variants}
         initial="normal"
         animate={controls}
@@ -512,6 +573,7 @@ export const ChartBarBigIcon = forwardRef<
         width="3"
         height="9"
         rx="1"
+        {...duo}
         variants={bar3Variants}
         initial="normal"
         animate={controls}
@@ -599,12 +661,19 @@ const flameVariants: Variants = {
 
 export const FlameIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function FlameIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
       { onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -614,6 +683,7 @@ export const FlameIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       >
         <m.path
           d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"
+          {...duo}
           variants={flameVariants}
           initial="normal"
           animate={controls}

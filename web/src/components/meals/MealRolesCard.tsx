@@ -1,14 +1,17 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { AnimatePresence, m, useReducedMotion } from 'motion/react';
 import {
   CheckIcon,
   ChefHatIcon,
   DropletsIcon,
   PlusIcon,
   ShoppingBasketIcon,
+  type AnimatedIconHandle,
 } from '@/components/icons';
 import { AvatarStack, Badge, Card } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/format';
+import { SPRINGS } from '@/lib/motion';
 import { DUTY_KINDS, ROLE_META } from '@/lib/roles';
 import type { DutyKind, MealDetail } from '@/lib/types';
 
@@ -24,6 +27,47 @@ const DUTY_ICONS: Record<DutyKind, React.ReactNode> = {
   cook: <ChefHatIcon size={13} />,
   clean: <DropletsIcon size={13} />,
 };
+
+function AnimatedDutyGlyph({ active }: { active: boolean }) {
+  const reduce = useReducedMotion();
+  const checkRef = useRef<AnimatedIconHandle>(null);
+
+  useEffect(() => {
+    if (active) {
+      checkRef.current?.startAnimation();
+    }
+  }, [active]);
+
+  return (
+    <span className="relative inline-flex size-3.5 items-center justify-center">
+      <AnimatePresence initial={false} mode="popLayout">
+        {active ? (
+          <m.span
+            key="check"
+            initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+            animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+            transition={reduce ? { duration: 0.1 } : SPRINGS.snappy}
+            className="inline-flex items-center justify-center"
+          >
+            <CheckIcon ref={checkRef} size={13} strokeWidth={2.4} />
+          </m.span>
+        ) : (
+          <m.span
+            key="plus"
+            initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+            animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+            transition={reduce ? { duration: 0.1 } : SPRINGS.snappy}
+            className="inline-flex items-center justify-center"
+          >
+            <PlusIcon size={13} />
+          </m.span>
+        )}
+      </AnimatePresence>
+    </span>
+  );
+}
 
 export function MealRolesCard({
   roles,
@@ -85,11 +129,7 @@ export function MealRolesCard({
                     : 'border-hairline bg-surface text-ink-secondary hover:border-hairline-strong hover:text-ink',
                 )}
               >
-                {active ? (
-                  <CheckIcon size={13} strokeWidth={2.4} />
-                ) : (
-                  <PlusIcon size={13} />
-                )}
+                <AnimatedDutyGlyph active={active} />
                 <span>{t('detail.rolesMe')}</span>
               </button>
             </div>

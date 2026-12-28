@@ -64,12 +64,14 @@ function DishRowCard({
       onClick={onClick}
       aria-pressed={mode === 'order' ? selected : undefined}
       className={cn(
-        'gc-card group relative flex w-full cursor-pointer items-stretch gap-3 rounded-[16px] border p-2.5 text-left',
+        'gc-card gc-lift group relative flex w-full cursor-pointer items-stretch gap-3 rounded-[16px] border p-2.5 text-left',
         'transition-[box-shadow,transform,border-color,background-color] duration-150 ease-[var(--ease-out)] active:scale-[0.985]',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
         mode === 'order' && selected
           ? 'border-brand-strong bg-brand-wash/45 shadow-[var(--shadow-elev-1)] ring-1 ring-brand-strong/40'
-          : 'border-transparent bg-surface shadow-[var(--shadow-elev-1)] hover:shadow-[var(--shadow-elev-hover)]',
+          : dish.pinned
+            ? 'border-brand-wash-border/70 bg-surface shadow-[var(--shadow-elev-1)] hover:shadow-[var(--shadow-elev-hover)]'
+            : 'border-transparent bg-surface shadow-[var(--shadow-elev-1)] hover:shadow-[var(--shadow-elev-hover)]',
       )}
     >
       {/* Food Photo / Minimal Placeholder */}

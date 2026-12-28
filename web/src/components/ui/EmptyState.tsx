@@ -24,13 +24,15 @@ export function EmptyState({
       )}
     >
       {icon && (
-        <div className="mb-3 flex size-12 items-center justify-center rounded-2xl border border-hairline bg-surface text-ink-secondary shadow-[var(--shadow-elev-1)]">
-          {icon}
+        <div className="mb-3.5 inline-flex rounded-[18px] bg-surface-muted/70 p-1.5 ring-1 ring-hairline">
+          <div className="flex size-11 items-center justify-center rounded-[13px] border border-hairline bg-surface text-ink-secondary shadow-[var(--sheen-top),var(--shadow-elev-1)]">
+            {icon}
+          </div>
         </div>
       )}
-      <h3 className="text-[16px] font-semibold text-ink">{title}</h3>
+      <h3 className="text-balance text-[16px] font-semibold text-ink">{title}</h3>
       {description && (
-        <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-ink-muted">
+        <p className="mt-1.5 max-w-xs text-balance text-sm leading-relaxed text-ink-muted">
           {description}
         </p>
       )}

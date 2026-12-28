@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { m } from 'motion/react';
+import { m, useReducedMotion } from 'motion/react';
 import {
   ChartBarBigIcon,
   ChevronLeftIcon,
@@ -90,6 +90,7 @@ function DockItem({
 }) {
   const iconRef = useRef<AnimatedIconHandle>(null);
   const prevActive = useRef(active);
+  const reduce = useReducedMotion();
 
   useEffect(() => {
     if (active && !prevActive.current) {
@@ -115,7 +116,7 @@ function DockItem({
       {active && (
         <m.span
           layoutId="dock-active-pill"
-          transition={SPRINGS.gentle}
+          transition={reduce ? { duration: 0 } : SPRINGS.gentle}
           className="absolute inset-0 rounded-full bg-surface shadow-[var(--shadow-elev-1)]"
         />
       )}
@@ -125,7 +126,7 @@ function DockItem({
           active && 'text-brand-text',
         )}
       >
-        <Icon ref={iconRef} size={20} strokeWidth={active ? 2 : 1.75} />
+        <Icon ref={iconRef} size={20} strokeWidth={active ? 1.95 : 1.75} duotone={active} />
       </span>
       <span
         className={cn(

@@ -12,6 +12,7 @@ import {
   XIcon,
 } from '@/components/icons';
 import { PageHeader } from '@/components/AppShell';
+import { MealLifecycleRail } from '@/components/meals/MealLifecycleRail';
 import { MealModeCard } from '@/components/meals/MealModeCard';
 import { MealPhotosSection } from '@/components/meals/MealPhotosSection';
 import { MealRolesCard } from '@/components/meals/MealRolesCard';
@@ -126,7 +127,7 @@ export default function MealDetailPage() {
       <div className="space-y-4">
         <PageHeader title={t('meals.title')} backTo="/meals" />
         <EmptyState
-          icon={<UtensilsIcon size={22} />}
+          icon={<UtensilsIcon size={22} duotone />}
           title={error ?? t('err.mealNotFound')}
           action={
             <Button
@@ -382,7 +383,7 @@ export default function MealDetailPage() {
         }
       />
 
-      {/* Status Info Card (Home vs Outing specifics) */}
+      {/* Status Info Card (Home vs Outing specifics + Lifecycle Rail) */}
       <Card className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -425,12 +426,15 @@ export default function MealDetailPage() {
           )}
         </div>
 
+        {/* Meal Lifecycle Stepper */}
+        <MealLifecycleRail kind={meal.kind} status={meal.status} />
+
         {/* Home Details: Cooks */}
         {!isOut && (
           <div className="flex items-center justify-between gap-3 rounded-xl bg-surface-muted/60 px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-role-cook-bg text-role-cook">
-                <ChefHatIcon size={16} />
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-[var(--role-cook-border)] bg-role-cook-bg text-role-cook shadow-[var(--sheen-top)]">
+                <ChefHatIcon size={17} duotone />
               </span>
               {detail.roles.cook.length > 0 ? (
                 <div className="flex min-w-0 items-center gap-2">
