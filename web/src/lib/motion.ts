@@ -1,0 +1,137 @@
+import type { AccentTheme, ColorSchemePref } from './types';
+
+export const SPRINGS = {
+  /** Tactile micro-swaps: copy->check icon morph, chip selection, switch thumb */
+  snappy: { type: 'spring', duration: 0.28, bounce: 0 } as const,
+  /** Shared layout indicators: bottom dock pill, segmented tabs, card height */
+  gentle: { type: 'spring', duration: 0.38, bounce: 0 } as const,
+  /** Heavyweight physical surfaces: mobile bottom sheet, side drawer, drag settle */
+  drawer: { type: 'spring', duration: 0.42, bounce: 0 } as const,
+  /** Celebratory ONLY (infrequent!): Home<->Outing flip, crown pop, star snap */
+  bouncy: { type: 'spring', duration: 0.46, bounce: 0.24 } as const,
+} as const;
+
+export const DURATIONS = {
+  instant: 0.1,
+  fast: 0.15,
+  base: 0.25,
+  slow: 0.36,
+} as const;
+
+export const EASINGS = {
+  out: [0.2, 0, 0, 1] as const,
+  sheet: [0.22, 1, 0.36, 1] as const,
+} as const;
+
+const COLOR_SCHEME_KEY = 'gancook-color-scheme';
+const ACCENT_KEY = 'gancook-accent';
+
+export function getStoredColorScheme(): ColorSchemePref {
+  try {
+    const v = localStorage.getItem(COLOR_SCHEME_KEY);
+    if (v === 'light' || v === 'dark') return v;
+  } catch {
+    // ignore storage errors
+  }
+  return 'system';
+}
+
+export function getResolvedDark(pref: ColorSchemePref): boolean {
+  if (pref === 'dark') return true;
+  if (pref === 'light') return false;
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+/**
+ * Anti-smear theme toggle: disables CSS transitions synchronously for 2 animation
+ * frames while swapping <meta name="color-scheme"> so all surfaces snap cleanly.
+ */
+export function applyColorSchemeNoFlash(next: ColorSchemePref): void {
+  if (typeof document === 'undefined') return;
+  const style = document.createElement('style');
+  style.textContent = '*,*::before,*::after{transition:none !important}';
+  document.head.appendChild(style);
+
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  try {
+    if (next === 'system') {
+      localStorage.removeItem(COLOR_SCHEME_KEY);
+      if (meta) meta.content = 'light dark';
+    } else {
+      localStorage.setItem(COLOR_SCHEME_KEY, next);
+      if (meta) meta.content = next;
+    }
+  } catch {
+    if (meta) meta.content = next === 'system' ? 'light dark' : next;
+  }
+
+  void document.body.offsetHeight;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      style.remove();
+    });
+  });
+}
+
+export function getStoredAccent(): AccentTheme {
+  try {
+    const raw = localStorage.getItem(ACCENT_KEY);
+    if (raw === 'green' || raw === 'sky' || raw === 'amber') return raw;
+    if (raw === 'milk') return 'sky';
+  } catch {
+    // ignore
+  }
+  return 'amber';
+}
+
+export function applyAccentTheme(next: AccentTheme): void {
+  if (typeof document === 'undefined') return;
+  if (next === 'amber') {
+    delete document.documentElement.dataset.accent;
+  } else {
+    document.documentElement.dataset.accent = next;
+  }
+  try {
+    localStorage.setItem(ACCENT_KEY, next);
+  } catch {
+    // ignore
+  }
+}
+
+export function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * Smooth SVG polygon vertex interpolation (Calends morphPath pattern)
+ * for 6-axis flavor radar transitions.
+ */
+export function morphPoints(
+  from: ReadonlyArray<readonly [number, number]>,
+  to: ReadonlyArray<readonly [number, number]>,
+  progress: number,
+): string {
+  const t = Math.max(0, Math.min(1, progress));
+  const len = Math.min(from.length, to.length);
+  const parts: string[] = [];
+  for (let i = 0; i < len; i++) {
+    const x = from[i][0] + (to[i][0] - from[i][0]) * t;
+    const y = from[i][1] + (to[i][1] - from[i][1]) * t;
+    parts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+  return parts.join(' ');
+}
+
+export function startViewTransitionSafe(fn: () => void): void {
+  if (
+    typeof document !== 'undefined' &&
+    'startViewTransition' in document &&
+    !prefersReducedMotion()
+  ) {
+    (document as Document & { startViewTransition: (cb: () => void) => unknown }).startViewTransition(fn);
+  } else {
+    fn();
+  }
+}

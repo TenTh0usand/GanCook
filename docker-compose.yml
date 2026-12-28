@@ -1,17 +1,87 @@
+# GanCook v2 双容器自托管部署模板（主应用 + Agent 底座）
+# 推荐用法：
+#   1. 仅部署主应用：             docker compose up -d gancook
+#   2. 主应用 + Agent 底座一起启： docker compose --profile agent up -d
+#      （或去掉下面的 profiles 行，直接 docker compose up -d 同步拉起双容器）
+
 services:
+  # ============================================================
+  # 容器 1：GanCook v2 主应用（Rust 单二进制 + SQLite + PWA + /api/mcp）
+  # 内存占用 ~15–25MB，完全不依赖任何外部 LLM 或 IM 服务
+  # ============================================================
   gancook:
     build:
       context: .
-      args:
-        APP_VERSION: ${APP_VERSION:-v0.5.1}
-    image: gancook-custom:latest
+      dockerfile: Dockerfile
+    image: gancook:v2
     container_name: gancook
     restart: unless-stopped
     ports:
-      - '3000:3000'
+      - "${GANCOOK_PORT:-3552}:3552"
     volumes:
-      # 数据目录（SQLite + 上传图片）。备份只需复制 ./data
-      - ./data:/data
+      - ./data/gancook:/data
     environment:
-      # 全部可选。开箱即用，无需配置任何密钥（首次启动自动生成并持久化到 ./data）。
-      TZ: Asia/Shanghai
+      BIND_ADDR: "0.0.0.0:3552"
+      DATA_DIR: "/data"
+      TZ: "${TZ:-Asia/Shanghai}"
+      # auto 会自动识别 HTTPS 反代头（X-Forwarded-Proto / Forwarded / Cloudflare CF-Visitor）
+      COOKIE_SECURE: "${COOKIE_SECURE:-auto}"
+      # 首次空库想体验演示数据时可设为 1，正式家用保持 0
+      SEED_DEMO: "${SEED_DEMO:-0}"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # ============================================================
+  # 容器 2：GanCook Agent 底座（24×7 Telegram 批收件箱 + 外部 Agent 桥接网关）
+  # 内存占用 ~15–30MB，三种模式一键切换：
+  #   - direct_llm : 直连 DeepSeek V4.1 Flash 等多模态模型（开箱即用，最省心）
+  #   - webhook    : 攒齐 15m/10m 批次推送给服务器同机/内网的 Hermes / OpenClaw
+  #   - pull       : 24h 持久化排队，供 Windows WorkBuddy / Antigravity 随时拉取回执
+  # ============================================================
+  gancook-agent:
+    profiles: ["agent"]
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    image: gancook-agent:v2
+    container_name: gancook-agent
+    restart: unless-stopped
+    depends_on:
+      gancook:
+        condition: service_healthy
+    ports:
+      # 仅在需要被外部 WorkBuddy/Hermes 拉取队列或健康检查时开放，建议只绑定 127.0.0.1 或 Tailscale IP
+      - "${AGENT_BRIDGE_PORT:-127.0.0.1:3553}:3553"
+    volumes:
+      - ./data/agent:/data
+    environment:
+      # 内网直连主应用容器（零公网往返）
+      GANCOOK_URL: "http://gancook:3552"
+      # 在 GanCook「我的 /me -> API 与 Agent 接入」选「随手拍记录助手 (recorder)」生成
+      GANCOOK_TOKEN: "${GANCOOK_TOKEN:-}"
+      # Telegram 私人 Bot（单人私聊鉴权，自动忽略群聊与陌生人）
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_ALLOWED_USER_ID: "${TELEGRAM_ALLOWED_USER_ID:-}"
+      # 运行模式：direct_llm | webhook | pull
+      AGENT_MODE: "${AGENT_MODE:-direct_llm}"
+      # 批处理节奏：首条起算满 15 分钟且末尾安静 >= 10 分钟统一打包（空窗口 0 Token）
+      BATCH_WINDOW_SECS: "${BATCH_WINDOW_SECS:-900}"
+      QUIET_GRACE_SECS: "${QUIET_GRACE_SECS:-600}"
+      MAX_BATCH_IMAGES: "${MAX_BATCH_IMAGES:-12}"
+      CONFIDENCE_THRESHOLD: "${CONFIDENCE_THRESHOLD:-0.75}"
+      # [模式 A: direct_llm] OpenAI 兼容多模态模型（支持随时升级新版模型）
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.deepseek.com/v1}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-deepseek-v4.1-flash-1214}"
+      # [模式 B/C: webhook / pull] 外接 Hermes / OpenClaw / Windows WorkBuddy 时使用
+      AGENT_BRIDGE_BIND: "0.0.0.0:3553"
+      AGENT_BRIDGE_SECRET: "${AGENT_BRIDGE_SECRET:-}"
+      AGENT_WEBHOOK_URL: "${AGENT_WEBHOOK_URL:-}"
+      DATA_DIR: "/data"
+      TZ: "${TZ:-Asia/Shanghai}"
+    deploy:
+      resources:
+        limits:
+          memory: 128M

@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1.7
+# Fast BuildKit-cached Rust test + release image embedding prebuilt web/dist (for 03-广州有云 test deploy)
+
+FROM rust:1-bookworm AS deps
+WORKDIR /app
+ENV CARGO_BUILD_JOBS=4
+
+COPY server/Cargo.toml server/Cargo.lock* ./server/
+COPY server/src ./server/src
+COPY server/tests ./server/tests
+COPY web/dist ./web/dist
+COPY seed-assets ./seed-assets
+
+FROM deps AS tester
+WORKDIR /app/server
+RUN --mount=type=cache,id=gancook-cargo-reg,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=gancook-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=gancook-target,target=/app/server/target \
+    cargo test
+
+FROM deps AS builder
+WORKDIR /app/server
+RUN --mount=type=cache,id=gancook-cargo-reg,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=gancook-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=gancook-target,target=/app/server/target \
+    cargo build --release && \
+    cp /app/server/target/release/gancook-server /usr/local/bin/gancook-server && \
+    strip /usr/local/bin/gancook-server && \
+    ls -lh /usr/local/bin/gancook-server
+
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata curl && \
+    rm -rf /var/lib/apt/lists/*
+ENV TZ=Asia/Shanghai \
+    BIND_ADDR=0.0.0.0:3552 \
+    DATA_DIR=/data \
+    COOKIE_SECURE=auto
+WORKDIR /app
+COPY --from=builder /usr/local/bin/gancook-server /usr/local/bin/gancook-server
+COPY seed-assets /app/seed-assets
+VOLUME ["/data"]
+EXPOSE 3552
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3552/api/v1/health || exit 1
+ENTRYPOINT ["/usr/local/bin/gancook-server"]

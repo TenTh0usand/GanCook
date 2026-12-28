@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f9fafb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0f19" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="干饭厨子" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-icon.png" />
+    <title>干饭厨子 · GanCook</title>
+    <script>
+      try {
+        var s = localStorage.getItem('gancook-color-scheme');
+        if (s === 'light' || s === 'dark') {
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.content = s;
+        }
+        var a = localStorage.getItem('gancook-accent');
+        if (a === 'lobe') a = 'amber';
+        if (a === 'milk') a = 'sky';
+        if (a === 'amber' || a === 'green' || a === 'sky') {
+          document.documentElement.dataset.accent = a;
+        }
+        var l = localStorage.getItem('gancook-locale');
+        if (l === 'en') document.documentElement.lang = 'en';
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,54 +1,41 @@
-# 干饭厨子 GanCook-10k — 多阶段构建，输出单容器 standalone 运行包
-# bookworm-slim (glibc) 以保证 better-sqlite3 / sharp 原生模块兼容
+# syntax=docker/dockerfile:1.7
+# Full multi-stage production image (Vite PWA + Single-Binary Rust Server)
 
-# ---------- 依赖 ----------
-FROM node:22-bookworm-slim AS deps
-WORKDIR /app
-# 编译 better-sqlite3 原生模块所需工具（若无预编译包则现编）
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json* ./
-RUN npm ci
+FROM node:22-bookworm-slim AS web-builder
+WORKDIR /app/web
+RUN corepack enable
+COPY web/package.json web/pnpm-lock.yaml* ./
+RUN --mount=type=cache,id=gancook-pnpm-store,target=/root/.local/share/pnpm/store \
+    if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else npm install; fi
+COPY web/ ./
+RUN if [ -f pnpm-lock.yaml ]; then pnpm build; else npm run build; fi
 
-# ---------- 构建 ----------
-FROM node:22-bookworm-slim AS builder
+FROM rust:1-bookworm AS rust-builder
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN npm run build
+ENV CARGO_BUILD_JOBS=4
+COPY server/Cargo.toml server/Cargo.lock* ./server/
+COPY server/src ./server/src
+COPY --from=web-builder /app/web/dist ./web/dist
+WORKDIR /app/server
+RUN --mount=type=cache,id=gancook-cargo-reg,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=gancook-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=gancook-target,target=/app/server/target \
+    cargo build --release && \
+    cp /app/server/target/release/gancook-server /usr/local/bin/gancook-server && \
+    strip /usr/local/bin/gancook-server
 
-# ---------- 运行 ----------
-FROM node:22-bookworm-slim AS runner
-WORKDIR /app
-ENV NODE_ENV=production \
-    NEXT_TELEMETRY_DISABLED=1 \
-    PORT=3000 \
-    HOSTNAME=0.0.0.0 \
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata curl && \
+    rm -rf /var/lib/apt/lists/*
+ENV TZ=Asia/Shanghai \
+    BIND_ADDR=0.0.0.0:3552 \
     DATA_DIR=/data \
-    TZ=Asia/Shanghai
-
-# 版本号（构建参数注入，用于「关于系统」展示）
-ARG APP_VERSION=v0.5.1
-ENV APP_VERSION=$APP_VERSION
-
-# gosu 用于以 root 启动入口脚本后降权到非 root 的 app 用户运行服务
-RUN apt-get update && apt-get install -y --no-install-recommends gosu \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd -r app && useradd -r -g app app
-
-# standalone 运行包 + 静态资源 + public + 迁移文件
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/drizzle ./drizzle
-COPY docker-entrypoint.sh /app/docker-entrypoint.sh
-
-# 数据卷：SQLite 与上传图片
-RUN chmod +x /app/docker-entrypoint.sh \
-    && mkdir -p /data && chown -R app:app /data /app
-VOLUME /data
-# 以 root 启动入口脚本（自动生成并持久化密钥、修正数据卷属主），随后 gosu 降权到 app 运行服务
-
-EXPOSE 3000
-ENTRYPOINT ["/app/docker-entrypoint.sh"]
+    COOKIE_SECURE=auto
+WORKDIR /app
+COPY --from=rust-builder /usr/local/bin/gancook-server /usr/local/bin/gancook-server
+COPY seed-assets /app/seed-assets
+VOLUME ["/data"]
+EXPOSE 3552
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3552/api/v1/health || exit 1
+ENTRYPOINT ["/usr/local/bin/gancook-server"]
