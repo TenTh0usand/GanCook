@@ -201,6 +201,87 @@ pub enum PlannedAction {
         comment: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
+    CreatePrepDish {
+        #[serde(default = "default_confidence")]
+        confidence: f32,
+        #[serde(default)]
+        reason: String,
+        name: String,
+        #[serde(default, alias = "prep_kind")]
+        prep_kind: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default, alias = "recipe_md")]
+        recipe_md: Option<String>,
+        #[serde(default, alias = "source_url")]
+        source_url: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        category: Option<String>,
+        #[serde(default)]
+        subcategory: Option<String>,
+        #[serde(default, alias = "svg_image")]
+        svg_image: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreateDrinkOrder {
+        #[serde(default = "default_confidence")]
+        confidence: f32,
+        #[serde(default)]
+        reason: String,
+        #[serde(default, alias = "drink_id")]
+        drink_id: Option<String>,
+        #[serde(default, alias = "drink_name")]
+        drink_name: Option<String>,
+        #[serde(default)]
+        date: Option<String>,
+        #[serde(default)]
+        temp: Option<String>,
+        #[serde(default)]
+        sugar: Option<String>,
+        #[serde(default)]
+        note: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreateJournal {
+        #[serde(default = "default_confidence")]
+        confidence: f32,
+        #[serde(default)]
+        reason: String,
+        #[serde(default)]
+        section: Option<String>,
+        title: String,
+        #[serde(default)]
+        subtitle: Option<String>,
+        #[serde(default, alias = "body_md")]
+        body_md: String,
+        #[serde(default, alias = "visited_at")]
+        visited_at: Option<String>,
+        #[serde(default, alias = "venue_name")]
+        venue_name: Option<String>,
+        #[serde(default)]
+        city: Option<String>,
+        #[serde(default)]
+        district: Option<String>,
+        #[serde(default, alias = "cuisine_category")]
+        cuisine_category: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default, alias = "score_x10")]
+        score_x10: Option<i64>,
+        #[serde(default)]
+        score: Option<f64>,
+        #[serde(default, alias = "cost_yuan")]
+        cost_yuan: Option<f64>,
+        #[serde(default)]
+        headcount: Option<i64>,
+        #[serde(default, alias = "image_refs")]
+        image_refs: Vec<String>,
+        #[serde(default, alias = "dish_ids")]
+        dish_ids: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
     ReplyOnly {
         #[serde(default = "default_confidence")]
         confidence: f32,
@@ -220,6 +301,9 @@ impl PlannedAction {
             | Self::CreateDishes { confidence, .. }
             | Self::ToggleOrders { confidence, .. }
             | Self::SubmitReview { confidence, .. }
+            | Self::CreatePrepDish { confidence, .. }
+            | Self::CreateDrinkOrder { confidence, .. }
+            | Self::CreateJournal { confidence, .. }
             | Self::ReplyOnly { confidence, .. } => *confidence,
         }
     }
@@ -348,6 +432,65 @@ impl PlannedAction {
                     c
                 )
             }
+            Self::CreatePrepDish {
+                name, prep_kind, ..
+            } => {
+                let kind_zh = if prep_kind.as_deref() == Some("learning") {
+                    "待学"
+                } else {
+                    "想吃"
+                };
+                format!("📝 录入预备菜单（{kind_zh}）：{name}")
+            }
+            Self::CreateDrinkOrder {
+                drink_name,
+                temp,
+                sugar,
+                ..
+            } => {
+                let mut opts = Vec::new();
+                if let Some(t) = temp.as_deref().filter(|s| !s.is_empty()) {
+                    opts.push(t);
+                }
+                if let Some(s) = sugar.as_deref().filter(|s| !s.is_empty()) {
+                    opts.push(s);
+                }
+                let suffix = if opts.is_empty() {
+                    String::new()
+                } else {
+                    format!("（{}）", opts.join("/"))
+                };
+                format!(
+                    "🧋 点饮品：{}{}",
+                    drink_name.as_deref().unwrap_or("饮品"),
+                    suffix
+                )
+            }
+            Self::CreateJournal {
+                section,
+                title,
+                venue_name,
+                city,
+                image_refs,
+                ..
+            } => {
+                let sec = if section.as_deref() == Some("shouza") {
+                    "尚膳司手札"
+                } else {
+                    "天子食经"
+                };
+                let loc: Vec<&str> = [city.as_deref(), venue_name.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .collect();
+                let loc_s = if loc.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", loc.join(" · "))
+                };
+                format!("📜 写入{sec}：《{title}》{loc_s}（{} 媒体）", image_refs.len())
+            }
             Self::ReplyOnly { reply, .. } => format!("💬 回复：{reply}"),
         }
     }
@@ -364,7 +507,7 @@ pub fn slot_label_zh(slot: &str) -> &'static str {
     }
 }
 
-const SYSTEM_PROMPT: &str = r#"你是 GanCook 家庭厨房随手拍批处理规划器。
+const SYSTEM_PROMPT: &str = r####"你是 GanCook 家庭厨房随手拍批处理规划器。
 你会收到：
 1. 当前家庭厨房快照 JSON（今日营业日 `today`、推荐时段 `guessedSlot`、今明饭局 `meals`、菜品分类 `categories`、已有菜谱 `dishes`、常用食材 `recentIngredients`、常去店铺 `recentVenues`）。
 2. 用户在一段时间内连续发送的 Telegram 私聊消息时间线（含文字与图片索引 `[img#1]`、`[img#2]`...）及对应的图片内容。
@@ -445,7 +588,54 @@ const SYSTEM_PROMPT: &str = r#"你是 GanCook 家庭厨房随手拍批处理规�
       "mode": "simple",
       "comment": "红烧肉太香了"
     },
-    // 7) reply_only: 纯提问或闲聊，无需写入数据库
+    // 7) create_prep_dish: 录入预备菜单（想吃 wishlist / 待学 learning）；Agent 拥有预备菜单完整 CRUD 权限！
+    // 若用户未提供实拍图，请务必绘制一张温暖、简洁、食欲感强的自包含手绘 SVG 插画（viewBox="0 0 400 250"，禁止 script/外链/on*=）填入 svgImage
+    {
+      "type": "create_prep_dish",
+      "confidence": 0.90,
+      "reason": "用户想吃或待学的新菜品",
+      "name": "椒麻口水鸡",
+      "prepKind": "wishlist",
+      "description": "嫩滑鸡腿肉配红油花椒芝麻凉拌",
+      "recipeMd": "### 食材\n- 鸡腿 2 只\n### 步骤\n1. 冷水下锅煮熟冰镇",
+      "tags": ["凉菜", "川味"],
+      "category": "cold",
+      "svgImage": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 250'>...</svg>"
+    },
+    // 8) create_drink_order: 记录独立饮品点单（优先匹配 drinks 中的 drinkId/drinkName）
+    {
+      "type": "create_drink_order",
+      "confidence": 0.90,
+      "reason": "用户点了一杯饮品",
+      "drinkId": "匹配到的饮品ID，可省略",
+      "drinkName": "冰美式",
+      "date": "YYYY-MM-DD",
+      "temp": "ice",
+      "sugar": "none",
+      "note": "少冰"
+    },
+    // 9) create_journal: 长文食记/手札（section: "shijing" 天子食经=外食探店志, "shouza" 尚膳司手札=居家做菜心得与食谱笔记）
+    // 支持自动挂载 imageRefs（含 Android Motion Photo 或配对 MOV 实况照片，会自动走 /api/v1/media 上传）
+    {
+      "type": "create_journal",
+      "confidence": 0.90,
+      "reason": "用户分享了探店长评与实况照片",
+      "section": "shijing",
+      "title": "再访老吉士：冬夜里的那一锅蟹粉粉皮",
+      "subtitle": "三刷依然稳居本帮菜心头好",
+      "bodyMd": "## 菜品点评\n外婆红烧肉肥而不腻...",
+      "visitedAt": "YYYY-MM-DD",
+      "venueName": "老吉士",
+      "city": "上海",
+      "cuisineCategory": "本帮菜",
+      "tags": ["本帮菜", "二刷"],
+      "scoreX10": 48,
+      "costYuan": 320.0,
+      "headcount": 2,
+      "imageRefs": ["img#1", "img#2"],
+      "dishIds": []
+    },
+    // 10) reply_only: 纯提问或闲聊，无需写入数据库
     {
       "type": "reply_only",
       "confidence": 0.95,
@@ -460,10 +650,12 @@ const SYSTEM_PROMPT: &str = r#"你是 GanCook 家庭厨房随手拍批处理规�
 }
 
 关键原则：
-- 食材名优先复用 `recentIngredients`，店名优先复用 `recentVenues`，菜名/分类优先复用 `dishes` 与 `categories`。
+- 食材名优先复用 `recentIngredients`，店名优先复用 `recentVenues`，菜名/分类优先复用 `dishes`、`prepDishes`、`drinks` 与 `categories`。
+- 录入预备菜单（想吃 `wishlist` / 待学 `learning`）时，若用户没有提供菜品照片，请在 `svgImage` 中生成一张暖米色调、干净通透的手绘风 SVG 菜品插画（仅使用基础矢量形状与渐变，绝不包含脚本或外部链接）。
+- 用户发来探店图文/实况照片和感想时优先生成 `create_journal`（`section: "shijing"` 天子食经）；发来居家做菜复盘、火候心得、改良食谱笔记时生成 `create_journal`（`section: "shouza"` 尚膳司手札并尽量关联 `dishIds`）。
 - 同一批次若既买了菜（小票+生鲜）又拍了做好的成品菜，请拆分为 `create_prep` + `upload_meal_photos` 两个动作，分别绑定正确的 `imageRef` / `imageRefs`。
 - 严禁凭空编造价格或菜品；如果小票数字模糊或无法确定归属哪顿饭，请如实降低 `confidence`（< 0.75）并在 `uncertain` 中给出简短确认问题。
-- 所有 `imageRef` / `imageRefs` 必须严格使用时间线中出现的 `[img#N]` 编号（写成 `"img#1"` 格式）。"#;
+- 所有 `imageRef` / `imageRefs` 必须严格使用时间线中出现的 `[img#N]` 编号（写成 `"img#1"` 格式）。"####;
 
 #[derive(Clone)]
 pub struct LlmClient {
@@ -888,6 +1080,10 @@ mod tests {
                 orig_image_path: Some("/tmp/o1.jpg".to_string()),
                 vision_image_path: Some("/tmp/v1.jpg".to_string()),
                 img_label: Some("img#1".to_string()),
+                raw_media_path: None,
+                video_path: None,
+                media_kind: Some("image".to_string()),
+                media_group_id: None,
                 received_at: ts,
             },
             InboxMessage {
@@ -900,6 +1096,10 @@ mod tests {
                 orig_image_path: None,
                 vision_image_path: None,
                 img_label: None,
+                raw_media_path: None,
+                video_path: None,
+                media_kind: None,
+                media_group_id: None,
                 received_at: ts + 120,
             },
         ];

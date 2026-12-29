@@ -1,9 +1,12 @@
 pub mod admin;
 pub mod agent;
 pub mod auth;
+pub mod drinks;
 pub mod health;
+pub mod journals;
 pub mod mcp;
 pub mod meals;
+pub mod media;
 pub mod menu;
 pub mod photos;
 pub mod prep_stats;
@@ -11,14 +14,47 @@ pub mod prep_stats;
 use crate::state::AppState;
 use crate::static_files::serve_spa;
 use axum::extract::DefaultBodyLimit;
+use axum::http::header::{CONTENT_RANGE, CONTENT_TYPE};
+use axum::http::{Response, StatusCode};
 use axum::routing::{delete, get, patch, post, put};
 use axum::Router;
 use std::sync::Arc;
+use tower_http::compression::predicate::{DefaultPredicate, Predicate};
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
 const UPLOAD_BODY_LIMIT: usize = 18 * 1024 * 1024;
+const MEDIA_UPLOAD_BODY_LIMIT: usize = 40 * 1024 * 1024;
 const IMPORT_BODY_LIMIT: usize = 105 * 1024 * 1024;
+
+#[derive(Clone, Default)]
+struct SkipMediaAndRangePredicate {
+    default: DefaultPredicate,
+}
+
+impl Predicate for SkipMediaAndRangePredicate {
+    fn should_compress<B>(&self, response: &Response<B>) -> bool
+    where
+        B: axum::body::HttpBody,
+    {
+        if response.status() == StatusCode::PARTIAL_CONTENT
+            || response.headers().contains_key(CONTENT_RANGE)
+        {
+            return false;
+        }
+        if let Some(ct) = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        {
+            let lower = ct.to_ascii_lowercase();
+            if lower.starts_with("video/") || lower.starts_with("image/") {
+                return false;
+            }
+        }
+        self.default.should_compress(response)
+    }
+}
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let upload_routes = Router::new()
@@ -26,11 +62,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/meals/{id}/photos", post(photos::upload_meal_photo))
         .route("/api/v1/dishes", post(menu::create_dish))
         .route("/api/v1/dishes/{id}", put(menu::update_dish))
+        .route("/api/v1/dishes/{id}/photos", post(menu::add_dish_photo))
+        .route("/api/v1/drinks", post(drinks::create_drink))
+        .route("/api/v1/drinks/{id}", put(drinks::update_drink))
         .route("/api/v1/prep", post(prep_stats::create_prep))
         .route("/api/v1/prep/{id}", put(prep_stats::update_prep))
         .route("/api/v1/admin/features", post(admin::create_feature))
         .route("/api/v1/admin/features/{id}", put(admin::update_feature))
         .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT));
+
+    let media_upload_routes = Router::new()
+        .route("/api/v1/media", post(media::upload_media))
+        .layer(DefaultBodyLimit::max(MEDIA_UPLOAD_BODY_LIMIT));
 
     let import_routes = Router::new()
         .route("/api/admin/import", post(admin::import_backup_handler))
@@ -55,6 +98,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/agent/context", get(agent::get_agent_context))
         // Native Streamable HTTP MCP Server
         .route("/api/mcp", post(mcp::handle_mcp_post).get(mcp::handle_mcp_get))
+        // Universal Media Assets (Images & Live Photos)
+        .route(
+            "/api/v1/media/{id}",
+            get(media::get_media).delete(media::delete_media),
+        )
         // Meals, Orders, Outing & Duties
         .route(
             "/api/v1/meals",
@@ -76,10 +124,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(photos::toggle_photo_vote),
         )
         .route("/api/v1/meals/{id}/review", put(photos::submit_review))
-        // Menu, Dishes & Cook Logs
+        // Menu, Dishes, Prep Menu & Cook Logs
         .route("/api/v1/menu", get(menu::get_menu))
         .route("/api/v1/dishes/batch", post(menu::batch_create_dishes))
         .route("/api/v1/dishes/{id}", delete(menu::delete_dish))
+        .route("/api/v1/dishes/{id}/promote", post(menu::promote_dish))
+        .route(
+            "/api/v1/dishes/{id}/photos/{photo_id}/cover",
+            patch(menu::set_dish_photo_cover),
+        )
+        .route(
+            "/api/v1/dishes/{id}/photos/{photo_id}",
+            delete(menu::delete_dish_photo),
+        )
         .route(
             "/api/v1/dishes/{id}/status",
             patch(menu::set_dish_status),
@@ -89,6 +146,33 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(menu::create_cook_log),
         )
         .route("/api/v1/cook-logs/{id}", delete(menu::delete_cook_log))
+        // Independent Drinks & Drink Orders
+        .route("/api/v1/drinks", get(drinks::list_drinks))
+        .route("/api/v1/drinks/{id}", delete(drinks::delete_drink))
+        .route("/api/v1/drinks/{id}/status", patch(drinks::set_drink_status))
+        .route(
+            "/api/v1/drink-orders",
+            get(drinks::list_drink_orders).post(drinks::create_drink_order),
+        )
+        .route(
+            "/api/v1/drink-orders/{id}",
+            put(drinks::update_drink_order).delete(drinks::delete_drink_order),
+        )
+        .route(
+            "/api/v1/drink-orders/{id}/status",
+            patch(drinks::set_drink_order_status),
+        )
+        // Food Journals (天子食经 & 尚膳司手札)
+        .route(
+            "/api/v1/journals",
+            get(journals::list_journals).post(journals::create_journal),
+        )
+        .route(
+            "/api/v1/journals/{id}",
+            get(journals::get_journal_detail)
+                .put(journals::update_journal)
+                .delete(journals::delete_journal),
+        )
         // Prep, Duties & Stats
         .route("/api/v1/prep", get(prep_stats::get_prep))
         .route("/api/v1/prep/{id}", delete(prep_stats::delete_prep))
@@ -132,9 +216,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/v1/admin/export", get(admin::export_backup))
         .route("/api/uploads/{*path}", get(admin::serve_upload))
         .merge(upload_routes)
+        .merge(media_upload_routes)
         .merge(import_routes)
         .fallback(serve_spa)
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().compress_when(SkipMediaAndRangePredicate::default()))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

@@ -36,6 +36,10 @@ pub struct InboxMessage {
     pub orig_image_path: Option<String>,
     pub vision_image_path: Option<String>,
     pub img_label: Option<String>,
+    pub raw_media_path: Option<String>,
+    pub video_path: Option<String>,
+    pub media_kind: Option<String>,
+    pub media_group_id: Option<String>,
     pub received_at: i64,
 }
 
@@ -102,6 +106,10 @@ impl Db {
                 orig_image_path TEXT,
                 vision_image_path TEXT,
                 img_label TEXT,
+                raw_media_path TEXT,
+                video_path TEXT,
+                media_kind TEXT,
+                media_group_id TEXT,
                 received_at INTEGER NOT NULL,
                 FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE CASCADE
             );
@@ -111,6 +119,29 @@ impl Db {
                 ON inbox_messages(chat_id, tg_message_id);",
         )
         .map_err(|e| format!("Failed to initialize bot SQLite schema: {e}"))?;
+
+        // Additive columns for existing bot.db upgrades (Live Photo / Motion Photo / Video)
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(inbox_messages)")
+            .map_err(|e| format!("PRAGMA table_info failed: {e}"))?;
+        let cols: std::collections::HashSet<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(|e| format!("read table_info failed: {e}"))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("collect table_info failed: {e}"))?;
+        drop(stmt);
+
+        for (col, ddl) in [
+            ("raw_media_path", "ALTER TABLE inbox_messages ADD COLUMN raw_media_path TEXT"),
+            ("video_path", "ALTER TABLE inbox_messages ADD COLUMN video_path TEXT"),
+            ("media_kind", "ALTER TABLE inbox_messages ADD COLUMN media_kind TEXT"),
+            ("media_group_id", "ALTER TABLE inbox_messages ADD COLUMN media_group_id TEXT"),
+        ] {
+            if !cols.contains(col) {
+                conn.execute(ddl, [])
+                    .map_err(|e| format!("Failed adding {col} column: {e}"))?;
+            }
+        }
         Ok(())
     }
 
@@ -262,6 +293,42 @@ impl Db {
         vision_image_path: Option<&str>,
         received_at: i64,
     ) -> Result<(InboxMessage, usize), String> {
+        self.append_message_with_media(
+            batch_id,
+            chat_id,
+            tg_user_id,
+            tg_message_id,
+            text,
+            orig_image_path,
+            vision_image_path,
+            None,
+            None,
+            if orig_image_path.is_some() || vision_image_path.is_some() {
+                Some("image")
+            } else {
+                None
+            },
+            None,
+            received_at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_message_with_media(
+        &self,
+        batch_id: &str,
+        chat_id: i64,
+        tg_user_id: i64,
+        tg_message_id: i64,
+        text: Option<&str>,
+        orig_image_path: Option<&str>,
+        vision_image_path: Option<&str>,
+        raw_media_path: Option<&str>,
+        video_path: Option<&str>,
+        media_kind: Option<&str>,
+        media_group_id: Option<&str>,
+        received_at: i64,
+    ) -> Result<(InboxMessage, usize), String> {
         let mut conn = self.lock()?;
         let tx = conn
             .transaction()
@@ -270,16 +337,30 @@ impl Db {
         let existing_images: i64 = tx
             .query_row(
                 "SELECT count(*) FROM inbox_messages
-                 WHERE batch_id = ?1 AND img_label IS NOT NULL",
+                 WHERE batch_id = ?1 AND img_label LIKE 'img#%'",
                 params![batch_id],
                 |r| r.get(0),
             )
             .map_err(|e| format!("count batch images failed: {e}"))?;
 
         let has_image = orig_image_path.is_some() || vision_image_path.is_some();
+        let has_video_only = !has_image && video_path.is_some();
         let (img_label, total_images) = if has_image {
             let next_idx = existing_images + 1;
             (Some(format!("img#{next_idx}")), next_idx as usize)
+        } else if has_video_only {
+            let existing_vids: i64 = tx
+                .query_row(
+                    "SELECT count(*) FROM inbox_messages
+                     WHERE batch_id = ?1 AND video_path IS NOT NULL AND orig_image_path IS NULL",
+                    params![batch_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| format!("count batch videos failed: {e}"))?;
+            (
+                Some(format!("vid#{}", existing_vids + 1)),
+                existing_images.max(0) as usize,
+            )
         } else {
             (None, existing_images.max(0) as usize)
         };
@@ -288,8 +369,9 @@ impl Db {
         tx.execute(
             "INSERT INTO inbox_messages
              (id, batch_id, chat_id, tg_user_id, tg_message_id, text,
-              orig_image_path, vision_image_path, img_label, received_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+              orig_image_path, vision_image_path, img_label,
+              raw_media_path, video_path, media_kind, media_group_id, received_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 msg_id,
                 batch_id,
@@ -300,6 +382,10 @@ impl Db {
                 orig_image_path,
                 vision_image_path,
                 img_label,
+                raw_media_path,
+                video_path,
+                media_kind,
+                media_group_id,
                 received_at
             ],
         )
@@ -326,6 +412,10 @@ impl Db {
             orig_image_path: orig_image_path.map(ToString::to_string),
             vision_image_path: vision_image_path.map(ToString::to_string),
             img_label,
+            raw_media_path: raw_media_path.map(ToString::to_string),
+            video_path: video_path.map(ToString::to_string),
+            media_kind: media_kind.map(ToString::to_string),
+            media_group_id: media_group_id.map(ToString::to_string),
             received_at,
         };
         Ok((record, total_images))
@@ -385,7 +475,8 @@ impl Db {
         let mut stmt = conn
             .prepare(
                 "SELECT id, batch_id, chat_id, tg_user_id, tg_message_id, text,
-                        orig_image_path, vision_image_path, img_label, received_at
+                        orig_image_path, vision_image_path, img_label,
+                        raw_media_path, video_path, media_kind, media_group_id, received_at
                  FROM inbox_messages
                  WHERE batch_id = ?1
                  ORDER BY received_at ASC, rowid ASC",
@@ -404,7 +495,11 @@ impl Db {
                     orig_image_path: r.get(6)?,
                     vision_image_path: r.get(7)?,
                     img_label: r.get(8)?,
-                    received_at: r.get(9)?,
+                    raw_media_path: r.get(9)?,
+                    video_path: r.get(10)?,
+                    media_kind: r.get(11)?,
+                    media_group_id: r.get(12)?,
+                    received_at: r.get(13)?,
                 })
             })
             .map_err(|e| format!("query get_batch_messages failed: {e}"))?;
@@ -619,16 +714,21 @@ fn row_to_batch(r: &rusqlite::Row<'_>) -> rusqlite::Result<BatchRecord> {
     })
 }
 
-/// Safely removes cached image files (`orig` and `vision`) belonging to a batch once committed/cancelled/dropped.
+/// Safely removes cached media files (`orig`, `vision`, `raw`, `video`) belonging to a batch once committed/cancelled/dropped.
 pub fn delete_batch_cache_files(messages: &[InboxMessage]) {
     for msg in messages {
-        for path in [&msg.orig_image_path, &msg.vision_image_path]
-            .into_iter()
-            .flatten()
+        for path in [
+            &msg.orig_image_path,
+            &msg.vision_image_path,
+            &msg.raw_media_path,
+            &msg.video_path,
+        ]
+        .into_iter()
+        .flatten()
         {
             if let Err(e) = std::fs::remove_file(path) {
                 if e.kind() != std::io::ErrorKind::NotFound {
-                    warn!(path = %path, error = %e, "Failed to remove cached image file");
+                    warn!(path = %path, error = %e, "Failed to remove cached media file");
                 }
             }
         }
@@ -814,5 +914,114 @@ mod tests {
         assert_eq!(finished.status, "done");
         assert_eq!(finished.receipt_msg_id, Some(9001));
         assert_eq!(db.count_ready_batches().unwrap(), 1);
+    }
+
+    #[test]
+    fn detects_live_photo_pairs_by_media_group_and_time_window() {
+        let dir = tempdir().unwrap();
+        let db = Db::open(&dir.path().join("bot_live.db")).unwrap();
+        let batch = db.get_or_create_collecting_batch(100, 100, 1000).unwrap();
+
+        // Pair 1: same media_group_id ("grp1")
+        db.append_message_with_media(
+            &batch.id,
+            100,
+            100,
+            1,
+            Some("探店实况"),
+            Some("/tmp/img1.jpg"),
+            Some("/tmp/vis1.jpg"),
+            None,
+            None,
+            Some("image"),
+            Some("grp1"),
+            1000,
+        )
+        .unwrap();
+        db.append_message_with_media(
+            &batch.id,
+            100,
+            100,
+            2,
+            None,
+            None,
+            None,
+            None,
+            Some("/tmp/live1.mov"),
+            Some("video"),
+            Some("grp1"),
+            1025,
+        )
+        .unwrap();
+
+        // Pair 2: within 10s without media_group_id
+        db.append_message_with_media(
+            &batch.id,
+            100,
+            100,
+            3,
+            None,
+            Some("/tmp/img2.jpg"),
+            Some("/tmp/vis2.jpg"),
+            None,
+            None,
+            Some("image"),
+            None,
+            2000,
+        )
+        .unwrap();
+        db.append_message_with_media(
+            &batch.id,
+            100,
+            100,
+            4,
+            None,
+            None,
+            None,
+            None,
+            Some("/tmp/live2.mp4"),
+            Some("video"),
+            None,
+            2006,
+        )
+        .unwrap();
+
+        // Unpaired image + video >10s apart
+        db.append_message_with_media(
+            &batch.id,
+            100,
+            100,
+            5,
+            None,
+            Some("/tmp/img3.jpg"),
+            Some("/tmp/vis3.jpg"),
+            None,
+            None,
+            Some("image"),
+            None,
+            3000,
+        )
+        .unwrap();
+        db.append_message_with_media(
+            &batch.id,
+            100,
+            100,
+            6,
+            None,
+            None,
+            None,
+            None,
+            Some("/tmp/vid3.mp4"),
+            Some("video"),
+            None,
+            3030,
+        )
+        .unwrap();
+
+        let msgs = db.get_batch_messages(&batch.id).unwrap();
+        let pairs = crate::bridge::detect_live_photo_pairs(&msgs);
+        assert_eq!(pairs.get("img1").map(String::as_str), Some("vid1"));
+        assert_eq!(pairs.get("img2").map(String::as_str), Some("vid2"));
+        assert!(!pairs.contains_key("img3"));
     }
 }

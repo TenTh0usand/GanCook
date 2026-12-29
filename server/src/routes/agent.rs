@@ -275,6 +275,25 @@ pub struct ContextDish {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ContextPrepDish {
+    pub id: String,
+    pub name: String,
+    pub prep_kind: Option<String>,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
+    pub has_image: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextDrink {
+    pub id: String,
+    pub name: String,
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentContextResponse {
     pub version: &'static str,
     pub family_name: String,
@@ -286,6 +305,8 @@ pub struct AgentContextResponse {
     pub meals: Vec<ContextMeal>,
     pub categories: Vec<ContextCategory>,
     pub dishes: Vec<ContextDish>,
+    pub prep_dishes: Vec<ContextPrepDish>,
+    pub drinks: Vec<ContextDrink>,
     pub recent_ingredients: Vec<String>,
     pub recent_venues: Vec<String>,
 }
@@ -377,12 +398,12 @@ pub fn build_kitchen_context(
         rows
     };
 
-    // 3. Compact active dishes lookup table
+    // 3. Compact active formal dishes lookup table
     let dishes: Vec<ContextDish> = {
         let mut stmt = conn.prepare(
             "SELECT id, name, category, subcategory, pinned
              FROM dishes
-             WHERE status = 'active'
+             WHERE status = 'active' AND menu_stage = 'formal'
              ORDER BY pinned DESC, created_at DESC, name ASC
              LIMIT 200",
         )?;
@@ -394,6 +415,52 @@ pub fn build_kitchen_context(
                     category: r.get(2)?,
                     subcategory: r.get(3)?,
                     pinned: r.get::<_, i64>(4)? != 0,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+
+    // 3b. Compact active prep dishes (预备菜单: wishlist / learning)
+    let prep_dishes: Vec<ContextPrepDish> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, prep_kind, category, subcategory, image_path
+             FROM dishes
+             WHERE status = 'active' AND menu_stage = 'prep'
+             ORDER BY created_at DESC, name ASC
+             LIMIT 200",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                let img: Option<String> = r.get(5)?;
+                Ok(ContextPrepDish {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    prep_kind: r.get(2)?,
+                    category: r.get(3)?,
+                    subcategory: r.get(4)?,
+                    has_image: img.as_deref().is_some_and(|s| !s.is_empty()),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+
+    // 3c. Compact active drinks lookup table
+    let drinks: Vec<ContextDrink> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, category
+             FROM drinks
+             WHERE status = 'active'
+             ORDER BY pinned DESC, created_at DESC, name ASC
+             LIMIT 100",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ContextDrink {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    category: r.get(2)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -462,6 +529,8 @@ pub fn build_kitchen_context(
         meals,
         categories,
         dishes,
+        prep_dishes,
+        drinks,
         recent_ingredients,
         recent_venues,
     })

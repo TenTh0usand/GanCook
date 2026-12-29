@@ -28,9 +28,33 @@ pub struct KitchenContext {
     #[serde(default)]
     pub dishes: Vec<ContextDish>,
     #[serde(default)]
+    pub prep_dishes: Vec<ContextPrepDish>,
+    #[serde(default)]
+    pub drinks: Vec<ContextDrink>,
+    #[serde(default)]
     pub recent_ingredients: Vec<String>,
     #[serde(default)]
     pub recent_venues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextPrepDish {
+    pub id: String,
+    pub name: String,
+    pub prep_kind: Option<String>,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
+    #[serde(default)]
+    pub has_image: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextDrink {
+    pub id: String,
+    pub name: String,
+    pub category: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,6 +187,101 @@ pub struct SubmitReviewRequest {
     pub dims: Option<HashMap<String, i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatePrepDishRequest {
+    pub name: String,
+    pub menu_stage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prep_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipe_md: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub svg_image: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDrinkOrderRequest {
+    pub drink_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meal_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sugar: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateJournalRequest {
+    pub section: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    pub body_md: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visited_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub venue_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub district: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cuisine_category: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score_x10: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headcount: Option<i64>,
+    #[serde(default)]
+    pub media_ids: Vec<String>,
+    #[serde(default)]
+    pub dish_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedMediaAsset {
+    pub id: String,
+    pub kind: String,
+    pub image_path: String,
+    pub live_video_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UploadMediaResponse {
+    media: UploadedMediaAsset,
+}
+
+#[derive(Debug, Deserialize)]
+struct DishEnvelope {
+    dish: IdResponse,
+}
+
+#[derive(Debug, Deserialize)]
+struct DrinkOrderEnvelope {
+    order: IdResponse,
 }
 
 #[derive(Debug, Deserialize)]
@@ -456,6 +575,134 @@ impl GanCookClient {
             return Err(format_api_error(status, &text));
         }
         Ok(())
+    }
+
+    pub async fn upload_media(
+        &self,
+        image_bytes: Vec<u8>,
+        image_name: &str,
+        image_mime: &str,
+        video: Option<(Vec<u8>, &str, &str)>,
+        idempotency_key: &str,
+    ) -> Result<UploadedMediaAsset, String> {
+        let img_part = Part::bytes(image_bytes)
+            .file_name(image_name.to_string())
+            .mime_str(image_mime)
+            .map_err(|e| format!("Invalid image mime: {e}"))?;
+        let mut form = Form::new().part("image", img_part);
+        if let Some((vbytes, vname, vmime)) = video {
+            let vid_part = Part::bytes(vbytes)
+                .file_name(vname.to_string())
+                .mime_str(vmime)
+                .map_err(|e| format!("Invalid video mime: {e}"))?;
+            form = form.part("video", vid_part);
+        }
+
+        let resp = self
+            .http
+            .post(self.url("/api/v1/media"))
+            .header("Authorization", self.auth_header())
+            .header("Idempotency-Key", idempotency_key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| format!("POST /api/v1/media failed: {e}"))?;
+
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error(status, &text));
+        }
+        let parsed: UploadMediaResponse = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid upload_media response: {e}"))?;
+        Ok(parsed.media)
+    }
+
+    pub async fn create_prep_dish(
+        &self,
+        req: &CreatePrepDishRequest,
+        idempotency_key: &str,
+    ) -> Result<String, String> {
+        let resp = self
+            .http
+            .post(self.url("/api/v1/dishes"))
+            .header("Authorization", self.auth_header())
+            .header("Idempotency-Key", idempotency_key)
+            .json(req)
+            .send()
+            .await
+            .map_err(|e| format!("POST /api/v1/dishes failed: {e}"))?;
+
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error(status, &text));
+        }
+        let parsed: DishEnvelope = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid create_prep_dish response: {e}"))?;
+        Ok(parsed.dish.id)
+    }
+
+    pub async fn create_drink_order(
+        &self,
+        req: &CreateDrinkOrderRequest,
+        idempotency_key: &str,
+    ) -> Result<String, String> {
+        let resp = self
+            .http
+            .post(self.url("/api/v1/drink-orders"))
+            .header("Authorization", self.auth_header())
+            .header("Idempotency-Key", idempotency_key)
+            .json(req)
+            .send()
+            .await
+            .map_err(|e| format!("POST /api/v1/drink-orders failed: {e}"))?;
+
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error(status, &text));
+        }
+        let parsed: DrinkOrderEnvelope = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid create_drink_order response: {e}"))?;
+        Ok(parsed.order.id)
+    }
+
+    pub async fn create_journal(
+        &self,
+        req: &CreateJournalRequest,
+        idempotency_key: &str,
+    ) -> Result<String, String> {
+        let resp = self
+            .http
+            .post(self.url("/api/v1/journals"))
+            .header("Authorization", self.auth_header())
+            .header("Idempotency-Key", idempotency_key)
+            .json(req)
+            .send()
+            .await
+            .map_err(|e| format!("POST /api/v1/journals failed: {e}"))?;
+
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error(status, &text));
+        }
+        let parsed: IdResponse = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid create_journal response: {e}"))?;
+        Ok(parsed.id)
+    }
+
+    pub async fn delete_media(&self, id: &str) -> Result<(), String> {
+        self.delete_resource(&format!("/api/v1/media/{id}")).await
+    }
+
+    pub async fn delete_drink_order(&self, id: &str) -> Result<(), String> {
+        self.delete_resource(&format!("/api/v1/drink-orders/{id}")).await
+    }
+
+    pub async fn delete_journal(&self, id: &str) -> Result<(), String> {
+        self.delete_resource(&format!("/api/v1/journals/{id}")).await
     }
 
     pub async fn delete_prep(&self, id: &str) -> Result<(), String> {

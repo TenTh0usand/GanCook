@@ -16,7 +16,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 pub const BACKUP_FORMAT: &str = "gancook-backup";
-const MAX_IMPORT_FILE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IMPORT_FILE_BYTES: usize = 30 * 1024 * 1024;
 const KEEP_SNAPSHOTS: usize = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,7 +50,10 @@ fn is_valid_upload_rel_path(rel: &str) -> bool {
     let Some((dir, file)) = rel.split_once('/') else {
         return false;
     };
-    if !matches!(dir, "dishes" | "avatars" | "posters" | "prep" | "photos") {
+    if !matches!(
+        dir,
+        "dishes" | "avatars" | "posters" | "prep" | "photos" | "drinks" | "media"
+    ) {
         return false;
     }
     if file.contains('/') || file.contains('\\') || file.is_empty() {
@@ -66,7 +69,7 @@ fn is_valid_upload_rel_path(rel: &str) -> bool {
     {
         return false;
     }
-    matches!(ext, "webp" | "png" | "jpg" | "jpeg")
+    matches!(ext, "webp" | "png" | "jpg" | "jpeg" | "svg" | "mp4" | "mov")
 }
 
 fn user_tables(conn: &Connection) -> AppResult<Vec<String>> {
@@ -222,6 +225,19 @@ pub fn create_backup(state: &AppState, kind: &str) -> AppResult<BackupFile> {
             }
         }
         tables.insert("dishes".to_string(), dishes);
+
+        let mut dish_photos = select_all_rows(&conn, "dish_photos")?;
+        for dp in &mut dish_photos {
+            dp.insert("created_by".to_string(), JsonValue::Null);
+            dp.insert("media_asset_id".to_string(), JsonValue::Null);
+            if let Some(p) = dp.get("image_path").and_then(|v| v.as_str()) {
+                file_paths.push(p.to_string());
+            }
+            if let Some(tp) = dp.get("thumb_path").and_then(|v| v.as_str()) {
+                file_paths.push(tp.to_string());
+            }
+        }
+        tables.insert("dish_photos".to_string(), dish_photos);
     }
 
     let files = read_upload_files(&state.config.upload_dir, &file_paths);
@@ -403,6 +419,16 @@ fn merge_dishes(
         .cloned()
         .unwrap_or_default();
     let dish_rows = backup.tables.get("dishes").cloned().unwrap_or_default();
+    let dish_photo_rows = backup.tables.get("dish_photos").cloned().unwrap_or_default();
+    let mut photos_by_old_dish: HashMap<String, Vec<Map<String, JsonValue>>> = HashMap::new();
+    for dp in dish_photo_rows {
+        if let Some(old_did) = dp.get("dish_id").and_then(|v| v.as_str()) {
+            photos_by_old_dish
+                .entry(old_did.to_string())
+                .or_default()
+                .push(dp);
+        }
+    }
 
     let mut local_cats = select_all_rows(&conn, "dish_categories")?;
     let mut local_dish_names: HashSet<String> = {
@@ -510,17 +536,23 @@ fn merge_dishes(
         }
 
         let id = Uuid::new_v4().to_string();
+        let old_dish_id = d
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string);
         let mut image_path: Option<String> = None;
+        let mut copied_paths: HashMap<String, String> = HashMap::new();
         if let Some(src) = d.get("image_path").and_then(|v| v.as_str()) {
             if let Some(b64) = backup.files.get(src) {
                 let ext = src.rsplit('.').next().unwrap_or("webp");
-                let ext_clean = if matches!(ext, "webp" | "png" | "jpg" | "jpeg") {
+                let ext_clean = if matches!(ext, "webp" | "png" | "jpg" | "jpeg" | "svg") {
                     ext
                 } else {
                     "webp"
                 };
                 let rel = format!("dishes/{}.{ext_clean}", Uuid::new_v4());
                 pending_files.push((rel.clone(), b64.clone()));
+                copied_paths.insert(src.to_string(), rel.clone());
                 image_path = Some(rel);
             }
         }
@@ -538,6 +570,26 @@ fn merge_dishes(
             Some("archived") => "archived",
             _ => "active",
         };
+        let menu_stage = match d.get("menu_stage").and_then(|v| v.as_str()) {
+            Some("prep") => "prep",
+            _ => "formal",
+        };
+        let prep_kind = if menu_stage == "prep" {
+            match d.get("prep_kind").and_then(|v| v.as_str()) {
+                Some("learning") => Some("learning"),
+                _ => Some("wishlist"),
+            }
+        } else {
+            None
+        };
+        let recipe_md = d
+            .get("recipe_md")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let source_url = d
+            .get("source_url")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let cat = d
             .get("category")
             .and_then(|v| v.as_str())
@@ -553,8 +605,8 @@ fn merge_dishes(
         };
 
         tx.execute(
-            "INSERT INTO dishes (id, name, description, image_path, tags, status, category, subcategory, pinned, created_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO dishes (id, name, description, image_path, tags, status, category, subcategory, pinned, created_by, menu_stage, prep_kind, recipe_md, source_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             rusqlite::params![
                 id,
                 name,
@@ -565,9 +617,73 @@ fn merge_dishes(
                 cat,
                 subcat,
                 pinned,
-                acting_user_id
+                acting_user_id,
+                menu_stage,
+                prep_kind,
+                recipe_md,
+                source_url
             ],
         )?;
+
+        let mut inserted_photos = 0usize;
+        if let Some(ref old_id) = old_dish_id {
+            if let Some(dp_list) = photos_by_old_dish.get(old_id) {
+                for (idx, dp) in dp_list.iter().enumerate() {
+                    let Some(src) = dp.get("image_path").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let new_rel = if let Some(existing_rel) = copied_paths.get(src) {
+                        Some(existing_rel.clone())
+                    } else if let Some(b64) = backup.files.get(src) {
+                        let ext = src.rsplit('.').next().unwrap_or("webp");
+                        let ext_clean = if matches!(ext, "webp" | "png" | "jpg" | "jpeg" | "svg") {
+                            ext
+                        } else {
+                            "webp"
+                        };
+                        let rel = format!("dishes/{}.{ext_clean}", Uuid::new_v4());
+                        pending_files.push((rel.clone(), b64.clone()));
+                        copied_paths.insert(src.to_string(), rel.clone());
+                        Some(rel)
+                    } else {
+                        None
+                    };
+                    let Some(rel) = new_rel else { continue };
+                    let is_cover = match dp.get("is_cover") {
+                        Some(JsonValue::Bool(b)) => i64::from(*b),
+                        Some(JsonValue::Number(n)) => i64::from(n.as_i64().unwrap_or(0) != 0),
+                        _ => i64::from(idx == 0),
+                    };
+                    let sort = dp
+                        .get("sort")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(idx as i64);
+                    tx.execute(
+                        "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by)
+                         VALUES (?1, ?2, ?3, NULL, NULL, ?4, ?5, ?6)",
+                        rusqlite::params![
+                            Uuid::new_v4().to_string(),
+                            id,
+                            rel,
+                            is_cover,
+                            sort,
+                            acting_user_id
+                        ],
+                    )?;
+                    inserted_photos += 1;
+                }
+            }
+        }
+        if inserted_photos == 0 {
+            if let Some(ref rel) = image_path {
+                tx.execute(
+                    "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by)
+                     VALUES (?1, ?2, ?3, NULL, NULL, 1, 0, ?4)",
+                    rusqlite::params![Uuid::new_v4().to_string(), id, rel, acting_user_id],
+                )?;
+            }
+        }
+
         local_dish_names.insert(lower);
         added += 1;
         rows += 1;

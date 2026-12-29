@@ -15,6 +15,7 @@ import {
 import { BowlMark } from '@/components/illustrations/KitchenArt';
 import { Avatar } from '@/components/ui/Avatar';
 import { useApp } from '@/context/AppContext';
+import { SectionNav } from '@/kit/menu';
 import { cn } from '@/lib/format';
 import { DURATIONS, EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { useT } from '@/i18n';
@@ -57,7 +58,7 @@ const NAV_TABS: readonly NavTab[] = [
     to: '/stats',
     labelKey: 'nav.stats',
     Icon: ChartBarBigIcon,
-    match: (p) => p === '/stats' || p === '/wall',
+    match: (p) => p === '/stats' || p.startsWith('/stats/') || p === '/wall',
   },
   {
     to: '/me',
@@ -238,8 +239,25 @@ function SidebarItem({
 
 function DesktopSidebar() {
   const location = useLocation();
+  const navigate = useNavigate();
   const t = useT();
   const { user, familyName } = useApp();
+
+  const menuSubValue =
+    location.pathname === '/dishes/prep'
+      ? 'ready'
+      : location.pathname.startsWith('/dishes')
+        ? 'official'
+        : '';
+
+  const statsSubValue =
+    location.pathname === '/stats/dining'
+      ? 'dining'
+      : location.pathname === '/stats/notes'
+        ? 'notes'
+        : location.pathname === '/stats' || location.pathname === '/wall'
+          ? 'cooking'
+          : '';
 
   return (
     <aside
@@ -256,14 +274,66 @@ function DesktopSidebar() {
 
       <LayoutGroup id="desktop-sidebar-nav">
         <nav className="grid gap-1.5">
-          {NAV_TABS.map((tab) => (
-            <SidebarItem
-              key={tab.to}
-              tab={tab}
-              active={tab.match(location.pathname)}
-              label={t(tab.labelKey)}
-            />
-          ))}
+          {NAV_TABS.map((tab) => {
+            if (tab.to === '/dishes') {
+              const active = tab.match(location.pathname);
+              return (
+                <div key={tab.to} data-sidebar-section="menu" className="grid gap-0.5">
+                  <SidebarItem
+                    tab={tab}
+                    active={active}
+                    label={t(tab.labelKey)}
+                  />
+                  <SectionNav
+                    section="menu"
+                    variant="sidebar"
+                    hideParent
+                    open={active}
+                    value={menuSubValue}
+                    onChange={(next) =>
+                      navigate(next === 'ready' ? '/dishes/prep' : '/dishes')
+                    }
+                  />
+                </div>
+              );
+            }
+            if (tab.to === '/stats') {
+              const active = tab.match(location.pathname);
+              return (
+                <div key={tab.to} data-sidebar-section="stats" className="grid gap-0.5">
+                  <SidebarItem
+                    tab={tab}
+                    active={active}
+                    label={t(tab.labelKey)}
+                  />
+                  <SectionNav
+                    section="stats"
+                    variant="sidebar"
+                    hideParent
+                    open={active}
+                    value={statsSubValue}
+                    onChange={(next) =>
+                      navigate(
+                        next === 'dining'
+                          ? '/stats/dining'
+                          : next === 'notes'
+                            ? '/stats/notes'
+                            : '/stats',
+                      )
+                    }
+                  />
+                </div>
+              );
+            }
+            return (
+              <SidebarItem
+                key={tab.to}
+                tab={tab}
+                active={tab.match(location.pathname)}
+                label={t(tab.labelKey)}
+              />
+            );
+          })}
         </nav>
       </LayoutGroup>
 
@@ -513,7 +583,7 @@ export function PageHeader({
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-baseline gap-3">
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-0.5">
         <h1
           tabIndex={-1}
           className="shrink-0 text-[32px] font-bold leading-[42px] tracking-[-0.03em] text-ink outline-none"
@@ -521,7 +591,7 @@ export function PageHeader({
           {title}
         </h1>
         {subtitle && (
-          <div className="min-w-0 truncate text-[14px] leading-[20px] text-ink-muted">
+          <div className="min-w-0 break-words text-[14px] leading-[20px] text-ink-muted">
             {subtitle}
           </div>
         )}

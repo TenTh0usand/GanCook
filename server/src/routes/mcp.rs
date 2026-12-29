@@ -3,17 +3,26 @@ use crate::auth::{
     save_idempotency, AuthPrincipal, ScopedAuth,
 };
 use crate::config::APP_VERSION;
+use crate::db::get_family_settings;
 use crate::error::{AppError, AppResult};
 use crate::routes::agent::build_kitchen_context;
+use crate::routes::drinks::{create_drink_order_core, list_drinks_core, CreateDrinkOrderInput};
+use crate::routes::journals::{
+    create_journal_core, list_journals_core, update_journal_core, ListJournalsQuery,
+    SaveJournalInput,
+};
 use crate::routes::meals::{
     create_meal_core, list_meals_core, save_outing_core, toggle_order_core, toggle_role,
     CreateMealInput, ListMealsQuery, SaveOutingInput,
 };
-use crate::routes::menu::{batch_create_dishes_core, BatchDishEntry};
+use crate::routes::menu::{
+    batch_create_dishes_core, create_dish_from_form, decode_inline_dish_image, delete_dish_by_id,
+    load_dishes_hydrated, update_dish_from_form, BatchDishEntry, DishFormFields,
+};
 use crate::routes::photos::{submit_review_core, SubmitReviewInput};
 use crate::routes::prep_stats::{clean_prep_items, create_prep_core, RawPrepItem};
 use crate::state::AppState;
-use crate::time_util::{is_valid_date, is_valid_duty_kind, is_valid_meal_type};
+use crate::time_util::{is_valid_date, is_valid_duty_kind, is_valid_meal_type, today_local};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::header::{ALLOW, CONTENT_TYPE};
@@ -149,7 +158,7 @@ pub async fn handle_mcp_post(
                 _ => json!({}),
             };
 
-            match dispatch_tool_call(&state, &principal, &headers, name, args) {
+            match dispatch_tool_call(&state, &principal, &headers, name, args).await {
                 Ok(Some(text)) => mcp_tool_ok(id, text),
                 Ok(None) => jsonrpc_err(id, -32602, format!("Unknown tool '{name}'")),
                 Err(err) => mcp_tool_err(id, &err),
@@ -165,7 +174,7 @@ pub async fn handle_mcp_post(
 }
 
 fn mcp_tool_definitions() -> JsonValue {
-    json!([
+    let mut tools = match json!([
         {
             "name": "get_kitchen_context",
             "description": "Fetch a compact snapshot of the family kitchen: timezone, today's business date, guessed meal slot, today/tomorrow meals, categories, active dishes, recent ingredients, and recent venues.",
@@ -335,7 +344,186 @@ fn mcp_tool_definitions() -> JsonValue {
                 }
             }
         }
-    ])
+    ]) {
+        JsonValue::Array(arr) => arr,
+        _ => Vec::new(),
+    };
+    if let JsonValue::Array(extra) = json!([
+        {
+            "name": "list_prep_dishes",
+            "description": "List dishes in the family prep menu (预备菜单: wishlist 想吃 / learning 待学).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "prepKind": { "type": "string", "enum": ["wishlist", "learning"] },
+                    "query": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "create_prep_dish",
+            "description": "Create a dish in the prep menu (预备菜单). Agents with write:prep_menu have full CRUD on prep dishes. Supply svgContent (warm hand-drawn SVG <=256KB) or imageBase64 when no user photo is available.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "prepKind": { "type": "string", "enum": ["wishlist", "learning"], "default": "wishlist" },
+                    "description": { "type": "string" },
+                    "recipeMd": { "type": "string" },
+                    "sourceUrl": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "category": { "type": "string" },
+                    "subcategory": { "type": "string" },
+                    "svgContent": { "type": "string", "description": "Safe self-contained SVG markup (<=256KB, no script/event handlers/external URLs)" },
+                    "imageBase64": { "type": "string", "description": "Optional base64-encoded raster image" },
+                    "idempotencyKey": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "update_prep_dish",
+            "description": "Update any dish in the prep menu (预备菜单). Cannot promote a prep dish to the formal menu (admin-only).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "prepKind": { "type": "string", "enum": ["wishlist", "learning"] },
+                    "description": { "type": "string" },
+                    "recipeMd": { "type": "string" },
+                    "sourceUrl": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "category": { "type": "string" },
+                    "subcategory": { "type": "string" },
+                    "svgContent": { "type": "string" },
+                    "imageBase64": { "type": "string" },
+                    "removeImage": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "delete_prep_dish",
+            "description": "Delete a dish from the prep menu (预备菜单). Rejects formal menu dishes.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "list_drinks",
+            "description": "List drinks, drink categories, and recent drink orders.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string" },
+                    "query": { "type": "string" },
+                    "includeArchived": { "type": "boolean" }
+                }
+            }
+        },
+        {
+            "name": "create_drink_order",
+            "description": "Place a drink order (standalone or linked to an optional mealId) with temperature, sweetness, and notes.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["drinkId"],
+                "properties": {
+                    "drinkId": { "type": "string" },
+                    "mealId": { "type": "string" },
+                    "date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "temp": { "type": "string" },
+                    "sugar": { "type": "string" },
+                    "note": { "type": "string" },
+                    "idempotencyKey": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "list_journals",
+            "description": "List food journals from 天子食经 (section='shijing') or 尚膳司手札 (section='shouza') with multi-dimensional filters and facets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "section": { "type": "string", "enum": ["shijing", "shouza", "all"] },
+                    "city": { "type": "string" },
+                    "category": { "type": "string" },
+                    "venue": { "type": "string" },
+                    "tag": { "type": "string" },
+                    "minScore": { "type": "number" },
+                    "from": { "type": "string" },
+                    "to": { "type": "string" },
+                    "q": { "type": "string" },
+                    "sort": { "type": "string", "enum": ["visited_desc", "score_desc", "updated_desc"] },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+                }
+            }
+        },
+        {
+            "name": "create_journal",
+            "description": "Create a food journal entry in 天子食经 (section='shijing', dining-out chronicles) or 尚膳司手札 (section='shouza', home cooking notes linked to dishes). Attach mediaIds uploaded via POST /api/v1/media (including Live Photos).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["title"],
+                "properties": {
+                    "section": { "type": "string", "enum": ["shijing", "shouza"], "default": "shijing" },
+                    "title": { "type": "string" },
+                    "subtitle": { "type": "string" },
+                    "bodyMd": { "type": "string" },
+                    "visitedAt": { "type": "string", "description": "YYYY-MM-DD" },
+                    "venueName": { "type": "string" },
+                    "city": { "type": "string" },
+                    "district": { "type": "string" },
+                    "cuisineCategory": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "scoreX10": { "type": "number", "description": "10..50 (or 1.0..5.0)" },
+                    "cost": { "type": "number", "description": "Cost in yuan" },
+                    "headcount": { "type": "integer", "minimum": 1 },
+                    "mealId": { "type": "string" },
+                    "mediaIds": { "type": "array", "items": { "type": "string" } },
+                    "dishIds": { "type": "array", "items": { "type": "string" } },
+                    "pinned": { "type": "boolean" },
+                    "status": { "type": "string", "enum": ["published", "draft"] },
+                    "idempotencyKey": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "update_journal",
+            "description": "Update an existing food journal entry in 天子食经 or 尚膳司手札.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "section": { "type": "string", "enum": ["shijing", "shouza"] },
+                    "title": { "type": "string" },
+                    "subtitle": { "type": "string" },
+                    "bodyMd": { "type": "string" },
+                    "visitedAt": { "type": "string" },
+                    "venueName": { "type": "string" },
+                    "city": { "type": "string" },
+                    "district": { "type": "string" },
+                    "cuisineCategory": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "scoreX10": { "type": "number" },
+                    "cost": { "type": "number" },
+                    "headcount": { "type": "integer" },
+                    "mediaIds": { "type": "array", "items": { "type": "string" } },
+                    "dishIds": { "type": "array", "items": { "type": "string" } },
+                    "pinned": { "type": "boolean" },
+                    "status": { "type": "string", "enum": ["published", "draft", "archived"] }
+                }
+            }
+        }
+    ]) {
+        tools.extend(extra);
+    }
+    JsonValue::Array(tools)
 }
 
 fn resolve_mcp_idem_key(arg_key: Option<&str>, headers: &HeaderMap) -> Option<String> {
@@ -431,7 +619,91 @@ struct McpToggleDutyArgs {
     kind: String,
 }
 
-fn dispatch_tool_call(
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpListPrepDishesArgs {
+    prep_kind: Option<String>,
+    query: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpCreatePrepDishArgs {
+    name: String,
+    prep_kind: Option<String>,
+    description: Option<String>,
+    recipe_md: Option<String>,
+    source_url: Option<String>,
+    tags: Option<Vec<String>>,
+    category: Option<String>,
+    subcategory: Option<String>,
+    svg_content: Option<String>,
+    svg_image: Option<String>,
+    image_base64: Option<String>,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpUpdatePrepDishArgs {
+    id: String,
+    name: Option<String>,
+    prep_kind: Option<String>,
+    description: Option<String>,
+    recipe_md: Option<String>,
+    source_url: Option<String>,
+    tags: Option<Vec<String>>,
+    category: Option<String>,
+    subcategory: Option<String>,
+    svg_content: Option<String>,
+    svg_image: Option<String>,
+    image_base64: Option<String>,
+    remove_image: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpDeletePrepDishArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpListDrinksArgs {
+    category: Option<String>,
+    query: Option<String>,
+    include_archived: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpCreateDrinkOrderArgs {
+    drink_id: String,
+    meal_id: Option<String>,
+    date: Option<String>,
+    temp: Option<String>,
+    sugar: Option<String>,
+    note: Option<String>,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpCreateJournalArgs {
+    #[serde(flatten)]
+    input: SaveJournalInput,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpUpdateJournalArgs {
+    id: String,
+    #[serde(flatten)]
+    input: SaveJournalInput,
+}
+
+async fn dispatch_tool_call(
     state: &AppState,
     principal: &AuthPrincipal,
     headers: &HeaderMap,
@@ -682,7 +954,7 @@ fn dispatch_tool_call(
             let mut stmt = conn.prepare(
                 "SELECT id, name, description, tags, category, subcategory, pinned
                  FROM dishes
-                 WHERE status = 'active'
+                 WHERE status = 'active' AND menu_stage = 'formal'
                  ORDER BY pinned DESC, created_at DESC, name ASC",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -873,6 +1145,280 @@ fn dispatch_tool_call(
                 "slot": parsed.slot,
                 "kind": parsed.kind
             }))?))
+        }
+
+        "list_prep_dishes" => {
+            principal.require_scope("read:menu")?;
+            let parsed: McpListPrepDishesArgs = serde_json::from_value(args)?;
+            let conn = state.db.get()?;
+            let settings = get_family_settings(&conn, &state.config.default_tz)?;
+            let today = today_local(&settings.timezone);
+            let mut items = load_dishes_hydrated(
+                &conn,
+                &principal.user.id,
+                principal.user.is_admin,
+                &today,
+                false,
+                None,
+                Some("prep"),
+                parsed.prep_kind.as_deref(),
+            )?;
+            if let Some(q) = parsed.query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let needle = q.to_lowercase();
+                items.retain(|d| {
+                    d.name.to_lowercase().contains(&needle)
+                        || d.description
+                            .as_deref()
+                            .is_some_and(|s| s.to_lowercase().contains(&needle))
+                        || d.tags.iter().any(|t| t.to_lowercase().contains(&needle))
+                });
+            }
+            Ok(Some(serde_json::to_string(&json!({
+                "count": items.len(),
+                "dishes": items
+            }))?))
+        }
+
+        "create_prep_dish" => {
+            principal.require_any_scope(&["write:prep_menu", "write:dishes:create"])?;
+            let parsed: McpCreatePrepDishArgs = serde_json::from_value(args)?;
+            let idem_key = resolve_mcp_idem_key(parsed.idempotency_key.as_deref(), headers);
+            if let Some(ref key) = idem_key {
+                let conn = state.db.get()?;
+                if let Some((_status, body)) = check_idempotency(&conn, key, &principal.user.id)? {
+                    return Ok(Some(body));
+                }
+            }
+            let image_bytes = decode_inline_dish_image(
+                parsed.svg_content.or(parsed.svg_image),
+                parsed.image_base64,
+            )?;
+            let tags = parsed.tags.unwrap_or_default();
+            let form = DishFormFields {
+                name: Some(parsed.name),
+                description: parsed.description,
+                tags_provided: !tags.is_empty(),
+                tags,
+                category: parsed.category,
+                subcategory: parsed.subcategory,
+                pinned: Some(false),
+                menu_stage: Some("prep".to_string()),
+                prep_kind: parsed.prep_kind.or_else(|| Some("wishlist".to_string())),
+                recipe_md: parsed.recipe_md,
+                source_url: parsed.source_url,
+                remove_image: false,
+                image_bytes,
+            };
+            let (_dish, body_str) = create_dish_from_form(
+                state,
+                principal,
+                form,
+                idem_key.as_deref(),
+                "/api/mcp#create_prep_dish",
+            )
+            .await?;
+            Ok(Some(body_str))
+        }
+
+        "update_prep_dish" => {
+            principal.require_any_scope(&["write:prep_menu", "write:dishes:edit"])?;
+            let parsed: McpUpdatePrepDishArgs = serde_json::from_value(args)?;
+            {
+                let conn = state.db.get()?;
+                let stage: Option<String> = conn
+                    .query_row(
+                        "SELECT menu_stage FROM dishes WHERE id = ?1",
+                        rusqlite::params![parsed.id],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                match stage.as_deref() {
+                    Some("prep") => {}
+                    Some(_) => {
+                        return Err(AppError::forbidden(
+                            "NOT_PREP_DISH",
+                            "update_prep_dish can only modify dishes in the prep menu",
+                        ));
+                    }
+                    None => {
+                        return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
+                    }
+                }
+            }
+            let image_bytes = decode_inline_dish_image(
+                parsed.svg_content.or(parsed.svg_image),
+                parsed.image_base64,
+            )?;
+            let (tags, tags_provided) = match parsed.tags {
+                Some(t) => (t, true),
+                None => (Vec::new(), false),
+            };
+            let form = DishFormFields {
+                name: parsed.name,
+                description: parsed.description,
+                tags,
+                tags_provided,
+                category: parsed.category,
+                subcategory: parsed.subcategory,
+                pinned: None,
+                menu_stage: None,
+                prep_kind: parsed.prep_kind,
+                recipe_md: parsed.recipe_md,
+                source_url: parsed.source_url,
+                remove_image: parsed.remove_image.unwrap_or(false),
+                image_bytes,
+            };
+            let dish = update_dish_from_form(state, principal, &parsed.id, form).await?;
+            Ok(Some(serde_json::to_string(&json!({ "dish": dish }))?))
+        }
+
+        "delete_prep_dish" => {
+            principal.require_any_scope(&["write:prep_menu", "delete:own_recent"])?;
+            let parsed: McpDeletePrepDishArgs = serde_json::from_value(args)?;
+            delete_dish_by_id(state, principal, &parsed.id, true).await?;
+            Ok(Some(serde_json::to_string(&json!({
+                "ok": true,
+                "id": parsed.id
+            }))?))
+        }
+
+        "list_drinks" => {
+            principal.require_scope("read:drinks")?;
+            let parsed: McpListDrinksArgs = serde_json::from_value(args)?;
+            let conn = state.db.get()?;
+            let resp = list_drinks_core(
+                &conn,
+                &state.config.default_tz,
+                &principal.user.id,
+                principal.user.is_admin,
+                parsed.include_archived.unwrap_or(false),
+                parsed.category.as_deref(),
+                parsed.query.as_deref(),
+            )?;
+            Ok(Some(serde_json::to_string(&resp)?))
+        }
+
+        "create_drink_order" => {
+            principal.require_scope("write:drinks")?;
+            let parsed: McpCreateDrinkOrderArgs = serde_json::from_value(args)?;
+            let conn = state.db.get()?;
+            let idem_key = resolve_mcp_idem_key(parsed.idempotency_key.as_deref(), headers);
+            if let Some(ref key) = idem_key {
+                if let Some((_status, body)) = check_idempotency(&conn, key, &principal.user.id)? {
+                    return Ok(Some(body));
+                }
+            }
+            let input = CreateDrinkOrderInput {
+                drink_id: parsed.drink_id,
+                meal_id: parsed.meal_id,
+                date: parsed.date,
+                temp: parsed.temp,
+                sugar: parsed.sugar,
+                note: parsed.note,
+                maker_id: None,
+            };
+            let order = create_drink_order_core(
+                &conn,
+                &state.config.default_tz,
+                &principal.user.id,
+                principal.user.is_admin,
+                &input,
+            )?;
+            let text = serde_json::to_string(&json!({ "order": order }))?;
+            record_audit_log(
+                &conn,
+                principal,
+                "mcp.create_drink_order",
+                "drink_order",
+                Some(&order.id),
+                &format!("MCP 点饮品 {}", order.drink_name),
+            );
+            if let Some(ref key) = idem_key {
+                save_idempotency(
+                    &conn,
+                    key,
+                    principal,
+                    "POST",
+                    "/api/mcp#create_drink_order",
+                    201,
+                    &text,
+                )?;
+            }
+            Ok(Some(text))
+        }
+
+        "list_journals" => {
+            principal.require_scope("read:journals")?;
+            let q: ListJournalsQuery = serde_json::from_value(args)?;
+            let conn = state.db.get()?;
+            let resp =
+                list_journals_core(&conn, &principal.user.id, principal.user.is_admin, &q)?;
+            Ok(Some(serde_json::to_string(&resp)?))
+        }
+
+        "create_journal" => {
+            principal.require_scope("write:journals")?;
+            let parsed: McpCreateJournalArgs = serde_json::from_value(args)?;
+            let mut conn = state.db.get()?;
+            let idem_key = resolve_mcp_idem_key(parsed.idempotency_key.as_deref(), headers);
+            if let Some(ref key) = idem_key {
+                if let Some((_status, body)) = check_idempotency(&conn, key, &principal.user.id)? {
+                    return Ok(Some(body));
+                }
+            }
+            let detail = create_journal_core(
+                &mut conn,
+                &state.config.default_tz,
+                &principal.user.id,
+                principal.user.is_admin,
+                &parsed.input,
+            )?;
+            let jid = detail.journal.summary.id.clone();
+            let title = detail.journal.summary.title.clone();
+            let text = serde_json::to_string(&detail)?;
+            record_audit_log(
+                &conn,
+                principal,
+                "mcp.create_journal",
+                "journal",
+                Some(&jid),
+                &format!("MCP 创建食记《{title}》"),
+            );
+            if let Some(ref key) = idem_key {
+                save_idempotency(
+                    &conn,
+                    key,
+                    principal,
+                    "POST",
+                    "/api/mcp#create_journal",
+                    201,
+                    &text,
+                )?;
+            }
+            Ok(Some(text))
+        }
+
+        "update_journal" => {
+            principal.require_scope("write:journals")?;
+            let parsed: McpUpdateJournalArgs = serde_json::from_value(args)?;
+            let mut conn = state.db.get()?;
+            let detail = update_journal_core(
+                &mut conn,
+                &principal.user.id,
+                principal.user.is_admin,
+                &parsed.id,
+                &parsed.input,
+            )?;
+            let text = serde_json::to_string(&detail)?;
+            record_audit_log(
+                &conn,
+                principal,
+                "mcp.update_journal",
+                "journal",
+                Some(&parsed.id),
+                &format!("MCP 更新食记《{}》", detail.journal.summary.title),
+            );
+            Ok(Some(text))
         }
 
         _ => Ok(None),

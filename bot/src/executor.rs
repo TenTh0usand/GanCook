@@ -1,7 +1,9 @@
+use crate::bridge::{detect_live_photo_pairs, label_to_slug};
 use crate::db::InboxMessage;
 use crate::gancook::{
-    BatchDishRequest, CreateMealRequest, CreatePrepRequest, GanCookClient, KitchenContext,
-    PrepItemPayload, SaveOutingRequest, SubmitReviewRequest,
+    BatchDishRequest, CreateDrinkOrderRequest, CreateJournalRequest, CreateMealRequest,
+    CreatePrepDishRequest, CreatePrepRequest, GanCookClient, KitchenContext, PrepItemPayload,
+    SaveOutingRequest, SubmitReviewRequest,
 };
 use crate::llm::{slot_label_zh, ActionPlan, PlannedAction};
 use crate::telegram::{InlineKeyboardButton, InlineKeyboardMarkup};
@@ -177,6 +179,7 @@ pub async fn execute_plan(
 ) -> ExecutionReport {
     let mut report = ExecutionReport::default();
     let img_map = build_image_lookup(messages);
+    let live_pairs = detect_live_photo_pairs(messages);
     let mut slot_meal_cache: HashMap<(String, String), String> = HashMap::new();
 
     if plan.actions.is_empty() {
@@ -641,6 +644,263 @@ pub async fn execute_plan(
                 }
             }
 
+            PlannedAction::CreatePrepDish {
+                name,
+                prep_kind,
+                description,
+                recipe_md,
+                source_url,
+                tags,
+                category,
+                subcategory,
+                svg_image,
+                ..
+            } => {
+                let clean_name = name.trim();
+                if clean_name.is_empty() {
+                    report.errors.push("预备菜品缺少菜名，已跳过".to_string());
+                    continue;
+                }
+                let req = CreatePrepDishRequest {
+                    name: clean_name.to_string(),
+                    menu_stage: "prep".to_string(),
+                    prep_kind: Some(
+                        if prep_kind.as_deref() == Some("learning") {
+                            "learning".to_string()
+                        } else {
+                            "wishlist".to_string()
+                        },
+                    ),
+                    description: description.clone(),
+                    recipe_md: recipe_md.clone(),
+                    source_url: source_url.clone(),
+                    tags: tags.clone(),
+                    category: category.clone(),
+                    subcategory: subcategory.clone(),
+                    svg_image: svg_image.clone(),
+                };
+                let idem = make_idempotency_key(chat_id, batch_id, idx, None);
+                match gancook.create_prep_dish(&req, &idem).await {
+                    Ok(dish_id) => {
+                        let label = format!("预备菜：{clean_name}");
+                        report.created_resources.push(CreatedResource {
+                            resource_type: "dish".to_string(),
+                            resource_id: dish_id,
+                            extra_id: None,
+                            label: label.clone(),
+                        });
+                        report.lines.push(format!("📝 已收入预备菜单：{clean_name}"));
+                    }
+                    Err(e) => {
+                        report
+                            .errors
+                            .push(format!("录入预备菜「{clean_name}」失败：{e}"));
+                    }
+                }
+            }
+
+            PlannedAction::CreateDrinkOrder {
+                drink_id,
+                drink_name,
+                date,
+                temp,
+                sugar,
+                note,
+                ..
+            } => {
+                let resolved_id = drink_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .or_else(|| {
+                        let target = drink_name.as_deref()?.trim().to_lowercase();
+                        ctx.drinks
+                            .iter()
+                            .find(|d| d.name.trim().to_lowercase() == target)
+                            .or_else(|| {
+                                ctx.drinks
+                                    .iter()
+                                    .find(|d| d.name.trim().to_lowercase().contains(&target))
+                            })
+                            .map(|d| d.id.clone())
+                    });
+                let Some(did) = resolved_id else {
+                    report.errors.push(format!(
+                        "未在饮品库中匹配到「{}」",
+                        drink_name.as_deref().unwrap_or("饮品")
+                    ));
+                    continue;
+                };
+                let date_str = valid_or_default_date(date.as_deref(), &ctx.today);
+                let req = CreateDrinkOrderRequest {
+                    drink_id: did,
+                    meal_id: None,
+                    date: Some(date_str),
+                    temp: temp.clone(),
+                    sugar: sugar.clone(),
+                    note: note.clone(),
+                };
+                let idem = make_idempotency_key(chat_id, batch_id, idx, None);
+                match gancook.create_drink_order(&req, &idem).await {
+                    Ok(oid) => {
+                        let dlabel = drink_name.as_deref().unwrap_or("饮品");
+                        report.created_resources.push(CreatedResource {
+                            resource_type: "drink_order".to_string(),
+                            resource_id: oid,
+                            extra_id: None,
+                            label: format!("饮品点单：{dlabel}"),
+                        });
+                        report.lines.push(format!("🧋 已记录饮品：{dlabel}"));
+                    }
+                    Err(e) => report.errors.push(format!("饮品点单失败：{e}")),
+                }
+            }
+
+            PlannedAction::CreateJournal {
+                section,
+                title,
+                subtitle,
+                body_md,
+                visited_at,
+                venue_name,
+                city,
+                district,
+                cuisine_category,
+                tags,
+                score_x10,
+                score,
+                cost_yuan,
+                headcount,
+                image_refs,
+                dish_ids,
+                ..
+            } => {
+                let mut uploaded_media_ids = Vec::new();
+                let mut live_count = 0usize;
+
+                for (sub_idx, img_ref) in image_refs.iter().enumerate() {
+                    let key = normalize_img_ref(img_ref);
+                    let Some(msg) = img_map.get(&key) else {
+                        continue;
+                    };
+                    // Prefer un-reencoded raw_media_path (preserves Android Motion Photo MP4 tail!)
+                    let img_path = msg
+                        .raw_media_path
+                        .as_deref()
+                        .or(msg.orig_image_path.as_deref())
+                        .or(msg.vision_image_path.as_deref());
+                    let Some(img_path) = img_path else { continue };
+                    let Ok(img_bytes) = std::fs::read(img_path) else {
+                        continue;
+                    };
+
+                    // Check if a paired MOV/MP4 clip exists in this batch for this image
+                    let paired_video = live_pairs
+                        .get(&label_to_slug(&key))
+                        .and_then(|vslug| {
+                            messages.iter().find(|m| {
+                                m.img_label
+                                    .as_deref()
+                                    .is_some_and(|l| label_to_slug(l) == *vslug)
+                            })
+                        })
+                        .and_then(|vmsg| vmsg.video_path.as_deref())
+                        .and_then(|vpath| {
+                            let bytes = std::fs::read(vpath).ok()?;
+                            let lower = vpath.to_ascii_lowercase();
+                            let (vname, vmime) = if lower.ends_with(".mov") {
+                                ("live.mov", "video/quicktime")
+                            } else {
+                                ("live.mp4", "video/mp4")
+                            };
+                            Some((bytes, vname, vmime))
+                        });
+
+                    let idem_media = make_idempotency_key(chat_id, batch_id, idx, Some(sub_idx + 1));
+                    match gancook
+                        .upload_media(img_bytes, "photo.jpg", "image/jpeg", paired_video, &idem_media)
+                        .await
+                    {
+                        Ok(asset) => {
+                            if asset.kind == "live_photo" {
+                                live_count += 1;
+                            }
+                            report.created_resources.push(CreatedResource {
+                                resource_type: "media".to_string(),
+                                resource_id: asset.id.clone(),
+                                extra_id: None,
+                                label: format!("食记媒体 {img_ref}"),
+                            });
+                            uploaded_media_ids.push(asset.id);
+                        }
+                        Err(e) => {
+                            report
+                                .errors
+                                .push(format!("上传食记媒体 {img_ref} 失败：{e}"));
+                        }
+                    }
+                }
+
+                let resolved_score = score_x10.or_else(|| {
+                    score.and_then(|s| {
+                        if !s.is_finite() || s <= 0.0 {
+                            return None;
+                        }
+                        let scaled = if s <= 5.0 { s * 10.0 } else { s };
+                        Some((scaled.round() as i64).clamp(10, 50))
+                    })
+                });
+                let sec = if section.as_deref() == Some("shouza") {
+                    "shouza".to_string()
+                } else {
+                    "shijing".to_string()
+                };
+                let req = CreateJournalRequest {
+                    section: sec.clone(),
+                    title: title.trim().to_string(),
+                    subtitle: subtitle.clone(),
+                    body_md: body_md.clone(),
+                    visited_at: Some(valid_or_default_date(visited_at.as_deref(), &ctx.today)),
+                    venue_name: venue_name.clone(),
+                    city: city.clone(),
+                    district: district.clone(),
+                    cuisine_category: cuisine_category.clone(),
+                    tags: tags.clone(),
+                    score_x10: resolved_score,
+                    cost: resolve_yuan_string(*cost_yuan, None),
+                    headcount: *headcount,
+                    media_ids: uploaded_media_ids.clone(),
+                    dish_ids: dish_ids.clone(),
+                };
+                let idem = make_idempotency_key(chat_id, batch_id, idx, None);
+                match gancook.create_journal(&req, &idem).await {
+                    Ok(jid) => {
+                        let sec_zh = if sec == "shouza" {
+                            "尚膳司手札"
+                        } else {
+                            "天子食经"
+                        };
+                        let live_note = if live_count > 0 {
+                            format!("（含 {live_count} 张实况）")
+                        } else {
+                            String::new()
+                        };
+                        report.created_resources.push(CreatedResource {
+                            resource_type: "journal".to_string(),
+                            resource_id: jid,
+                            extra_id: None,
+                            label: format!("{sec_zh}《{}》", req.title),
+                        });
+                        report.lines.push(format!(
+                            "📜 已收入{sec_zh}《{}》{live_note}",
+                            req.title
+                        ));
+                    }
+                    Err(e) => report.errors.push(format!("写入食记失败：{e}")),
+                }
+            }
+
             PlannedAction::ReplyOnly { reply, .. } => {
                 if !reply.trim().is_empty() {
                     report.replies.push(reply.trim().to_string());
@@ -662,6 +922,9 @@ pub async fn undo_resources(gancook: &GanCookClient, resources: &[CreatedResourc
             "photo" => gancook.delete_photo(&res.resource_id).await,
             "meal" => gancook.delete_meal(&res.resource_id).await,
             "dish" => gancook.delete_dish(&res.resource_id).await,
+            "media" => gancook.delete_media(&res.resource_id).await,
+            "drink_order" => gancook.delete_drink_order(&res.resource_id).await,
+            "journal" => gancook.delete_journal(&res.resource_id).await,
             "order" => match &res.extra_id {
                 Some(meal_id) => gancook
                     .toggle_order(meal_id, &res.resource_id, None)

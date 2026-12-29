@@ -34,8 +34,95 @@ This single response gives you:
 - `user` (`id`, `name`, `isAdmin`) — all writes are attributed strictly to this member.
 - `meals` — active meals for today & tomorrow (`id`, `title`, `date`, `mealType`, `status`, `kind`, `orderedDishNames`).
 - `categories` — authoritative parent and child category IDs (`id`, `name`, `parentId`). Always map imported dishes to these exact `id` values.
-- `dishes` — existing dish IDs and names (use this to avoid creating duplicate dishes and to look up `dishId` for ordering).
-- `recentIngredients` & `recentVenues` — canonical naming history so new prep items and outing venues stay consistent with the family's existing terminology.
+- `dishes` — existing formal dish IDs and names (use this to avoid creating duplicate dishes and to look up `dishId` for ordering).
+- `prepDishes` — existing prep-menu dishes (`wishlist` = 想吃清单, `learning` = 学做清单).
+- `drinks` — active family drinks (`id`, `name`, `category`, `defaultTemp`, `defaultSugar`).
+- `recentIngredients` & `recentVenues` — canonical naming history so new prep items, outings, and journals stay consistent with the family's existing terminology.
+
+---
+
+## Workflow A2: Manage Prep Menu (`预备菜单` · Agent Full CRUD Authority)
+
+Your personal token (`recorder` / `manager` preset) includes **`write:prep_menu`**, giving you **full create, read, update, and delete authority** over prep-menu dishes (`menuStage = "prep"`, `prepKind = "wishlist" | "learning"`). Only an interactive admin session can promote a prep dish to the formal menu (`POST /api/v1/dishes/{id}/promote`); never attempt to overwrite `menuStage` to `"formal"`.
+
+**Illustration / Hand-drawn SVG rule (REQUIRED when no real photo is provided):**
+- Whenever creating or updating a prep dish without a real dish photo, you **MUST** provide a visual cover: either upload a generated dish illustration, or craft a clean, warm-toned minimalist hand-drawn **SVG** (`svgContent` in MCP or `--svg` / `.svg` file in CLI, viewBox `0 0 320 240`, warm cream/terracotta/amber palette, **no `<script>`, no `on*=` handlers, no `<foreignObject>`, no external URLs**).
+
+1. **List prep dishes**:
+   ```bash
+   gancook dishes list --stage prep --json
+   gancook dishes list --stage prep --prep-kind learning --json
+   ```
+2. **Create a prep dish (with recipe notes & warm hand-drawn SVG)**:
+   ```bash
+   gancook dishes prep-create \
+     --name "黑松露奶油蘑菇意面" \
+     --prep-kind learning \
+     --category main \
+     --description "口蘑煎香加淡奶油与黑松露酱收汁" \
+     --recipe-md "1. 意面煮8分钟\n2. 煸炒口蘑与蒜片\n3. 加入奶油与黑松露酱拌匀" \
+     --svg ./truffle_pasta.svg \
+     --json \
+     --idempotency-key "prep-dish-truffle-pasta"
+   ```
+3. **Add extra gallery photos to any dish (multi-photo support)**:
+   ```bash
+   gancook dishes add-photo <dish_id> ./plating.jpg --set-cover --json
+   ```
+4. **Delete a prep dish** (allowed for any prep dish with `write:prep_menu`):
+   ```bash
+   gancook dishes prep-delete <dish_id> --json
+   ```
+
+---
+
+## Workflow D: Independent Drinks (`饮品`)
+
+```bash
+# List drinks and recent drink orders
+gancook drinks list --json
+
+# Place a standalone or meal-linked drink order
+gancook drinks order <drink_id> --temp 少冰 --sugar 半糖 --note "加燕麦奶" --json \
+  --idempotency-key "drink-order-20261229-01"
+```
+
+---
+
+## Workflow E: Live Photos (`实况照片`) & Dual-Section Journals (`天子食经` / `尚膳司手札`)
+
+GanCook supports two long-form culinary journal sections sharing one unified framework:
+- **`shijing`（天子食经）**：外出探店、私房馆子与餐厅食记（支持同一店铺多次探访沉淀 `sameVenueHistory`、城市/菜系/评分/人均与多图/实况照片）。
+- **`shouza`（尚膳司手札）**：居家做菜笔记、研发实验与食谱心得（支持长文 Markdown、过程实拍/实况照片及关联菜谱 `dishIds`）。
+
+1. **Upload static or Live Photo to the universal media base** (`POST /api/v1/media`):
+   - **Android Motion Photo** (Pixel/Xiaomi/Samsung raw JPEG): pass `--image` alone; GanCook splits the cover WebP + embedded MP4 automatically in pure Rust (zero FFmpeg).
+   - **iPhone / Paired Live Photo**: pass `--image` + `--video` (`.mov` / `.mp4`).
+   ```bash
+   gancook media upload --image ./cover.jpg --video ./live.mov --json \
+     --idempotency-key "media-20261229-01"
+   ```
+2. **Create a journal entry referencing uploaded `mediaId`(s)**:
+   ```bash
+   gancook journals create \
+     --section shijing \
+     --title "冬夜再访潮汕牛肉火锅" \
+     --venue "八合里牛肉火锅" \
+     --city "深圳" \
+     --category "火锅" \
+     --score-x10 48 \
+     --cost 268.00 \
+     --headcount 3 \
+     --media-ids "<media_id_1>,<media_id_2>" \
+     --body-md "匙柄和吊龙都很嫩，沙茶酱微甜不腻。" \
+     --json \
+     --idempotency-key "journal-20261229-01"
+   ```
+   For home cooking notes (`--section shouza`), also pass `--dish-ids "<dish_id_1>,<dish_id_2>"` to link dishes.
+3. **Query journals with multi-dimensional filters & facets**:
+   ```bash
+   gancook journals list --section shijing --city "深圳" --min-score 4.5 --json
+   ```
 
 ---
 

@@ -66,10 +66,25 @@ enum Command {
         #[command(subcommand)]
         action: PrepCommand,
     },
-    /// Browse and batch-import dishes
+    /// Browse and batch-import dishes (including prep menu & multi-photo gallery)
     Dishes {
         #[command(subcommand)]
         action: DishesCommand,
+    },
+    /// Upload or manage universal media assets (static images & Live Photos)
+    Media {
+        #[command(subcommand)]
+        action: MediaCommand,
+    },
+    /// Browse drinks and place drink orders
+    Drinks {
+        #[command(subcommand)]
+        action: DrinksCommand,
+    },
+    /// Browse and create food journals (天子食经 shijing & 尚膳司手札 shouza)
+    Journals {
+        #[command(subcommand)]
+        action: JournalsCommand,
     },
     /// Toggle personal kitchen duties (prep, cook, clean)
     Duties {
@@ -244,12 +259,181 @@ enum DishesCommand {
         /// Include archived dishes
         #[arg(long)]
         include_archived: bool,
+        /// Menu stage filter: formal (default), prep, or all
+        #[arg(long)]
+        stage: Option<String>,
+        /// Prep kind filter: wishlist or learning
+        #[arg(long)]
+        prep_kind: Option<String>,
     },
     /// Batch-import dishes from a JSON file (or `-` for stdin) via POST /api/v1/dishes/batch
     BatchImport {
         /// Path to JSON file containing `[...]` or `{"dishes": [...]}`, or `-` for stdin
         json_file: String,
     },
+    /// Create a prep menu dish (supports optional SVG or raster illustration)
+    PrepCreate(PrepDishCreateArgs),
+    /// Delete a prep menu dish by ID
+    PrepDelete {
+        /// Dish ID
+        id: String,
+    },
+    /// Add a photo (raster, SVG, or mediaAssetId) to a dish gallery
+    AddPhoto(DishAddPhotoArgs),
+}
+
+#[derive(Args, Debug)]
+struct PrepDishCreateArgs {
+    /// Dish name
+    #[arg(long)]
+    name: String,
+    /// Prep kind: wishlist (default) or learning
+    #[arg(long, default_value = "wishlist")]
+    prep_kind: String,
+    /// Short description
+    #[arg(long)]
+    description: Option<String>,
+    /// Detailed Markdown recipe
+    #[arg(long)]
+    recipe_md: Option<String>,
+    /// Optional source URL
+    #[arg(long)]
+    source_url: Option<String>,
+    /// Category ID
+    #[arg(long)]
+    category: Option<String>,
+    /// Optional path to local image or SVG file
+    #[arg(long, value_name = "FILE_PATH")]
+    image: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct DishAddPhotoArgs {
+    /// Dish ID
+    dish_id: String,
+    /// Local image or SVG file path
+    #[arg(long, value_name = "FILE_PATH")]
+    file: Option<PathBuf>,
+    /// Existing universal media asset ID
+    #[arg(long)]
+    media_asset_id: Option<String>,
+    /// Promote this photo to cover
+    #[arg(long)]
+    is_cover: bool,
+}
+
+#[derive(Subcommand, Debug)]
+enum MediaCommand {
+    /// Upload a static image, Android Motion Photo, or paired Live Photo (image + video)
+    Upload(MediaUploadArgs),
+    /// Delete a media asset by ID
+    Delete {
+        /// Media asset ID
+        id: String,
+    },
+}
+
+#[derive(Args, Debug)]
+struct MediaUploadArgs {
+    /// Path to static image or Android Motion Photo JPEG
+    image_path: PathBuf,
+    /// Optional paired MP4/MOV video for iPhone Live Photo
+    #[arg(long, value_name = "VIDEO_PATH")]
+    video: Option<PathBuf>,
+}
+
+#[derive(Subcommand, Debug)]
+enum DrinksCommand {
+    /// List drinks, categories, and recent drink orders
+    List {
+        /// Optional category ID or name filter
+        #[arg(long)]
+        category: Option<String>,
+        /// Optional search keyword
+        #[arg(long)]
+        q: Option<String>,
+    },
+    /// Place a drink order
+    Order(DrinkOrderArgs),
+}
+
+#[derive(Args, Debug)]
+struct DrinkOrderArgs {
+    /// Drink ID
+    drink_id: String,
+    /// Optional meal ID to attach to
+    #[arg(long)]
+    meal_id: Option<String>,
+    /// Optional temperature (e.g. ice, hot)
+    #[arg(long)]
+    temp: Option<String>,
+    /// Optional sweetness (e.g. none, half, standard)
+    #[arg(long)]
+    sugar: Option<String>,
+    /// Optional note
+    #[arg(long)]
+    note: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+enum JournalsCommand {
+    /// List food journals with filters and facets
+    List(JournalsListArgs),
+    /// Create a food journal entry in 天子食经 (shijing) or 尚膳司手札 (shouza)
+    Create(JournalsCreateArgs),
+}
+
+#[derive(Args, Debug)]
+struct JournalsListArgs {
+    /// Section: shijing, shouza, or all
+    #[arg(long)]
+    section: Option<String>,
+    /// Filter by city
+    #[arg(long)]
+    city: Option<String>,
+    /// Filter by cuisine category
+    #[arg(long)]
+    category: Option<String>,
+    /// Filter by venue name
+    #[arg(long)]
+    venue: Option<String>,
+    /// Keyword search
+    #[arg(long)]
+    q: Option<String>,
+}
+
+#[derive(Args, Debug)]
+struct JournalsCreateArgs {
+    /// Section: shijing (default) or shouza
+    #[arg(long, default_value = "shijing")]
+    section: String,
+    /// Article title
+    #[arg(long)]
+    title: String,
+    /// Markdown body (inline or @file)
+    #[arg(long, default_value = "")]
+    body: String,
+    /// Visit date (YYYY-MM-DD)
+    #[arg(long)]
+    visited_at: Option<String>,
+    /// Venue / shop name
+    #[arg(long)]
+    venue: Option<String>,
+    /// City
+    #[arg(long)]
+    city: Option<String>,
+    /// Cuisine category
+    #[arg(long)]
+    category: Option<String>,
+    /// Rating x10 (10..50)
+    #[arg(long)]
+    score_x10: Option<u8>,
+    /// Media asset IDs (repeatable)
+    #[arg(long = "media-id")]
+    media_ids: Vec<String>,
+    /// Related dish IDs (repeatable, for 尚膳司手札)
+    #[arg(long = "dish-id")]
+    dish_ids: Vec<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -723,10 +907,20 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Command::Dishes { action } => {
             let client = build_client(&cli)?;
             match action {
-                DishesCommand::List { include_archived } => {
+                DishesCommand::List {
+                    include_archived,
+                    stage,
+                    prep_kind,
+                } => {
                     let mut query = Vec::new();
                     if *include_archived {
                         query.push(("includeArchived", "1".to_string()));
+                    }
+                    if let Some(ref st) = stage {
+                        query.push(("stage", st.clone()));
+                    }
+                    if let Some(ref pk) = prep_kind {
+                        query.push(("prepKind", pk.clone()));
                     }
                     let resp = client.get_json("/api/v1/menu", &query).await?;
                     if cli.json {
@@ -745,6 +939,252 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                         print_json(&resp)?;
                     } else {
                         println!("{}", format::format_batch_import(&resp));
+                    }
+                    Ok(())
+                }
+                DishesCommand::PrepCreate(args) => {
+                    let mut form = Form::new()
+                        .text("name", args.name.clone())
+                        .text("menuStage", "prep".to_string())
+                        .text("prepKind", args.prep_kind.clone());
+                    if let Some(ref d) = args.description {
+                        form = form.text("description", d.clone());
+                    }
+                    if let Some(ref r) = args.recipe_md {
+                        form = form.text("recipeMd", r.clone());
+                    }
+                    if let Some(ref u) = args.source_url {
+                        form = form.text("sourceUrl", u.clone());
+                    }
+                    if let Some(ref c) = args.category {
+                        form = form.text("category", c.clone());
+                    }
+                    if let Some(ref img) = args.image {
+                        let part = file_to_multipart_part(img).await?;
+                        form = form.part("image", part);
+                    }
+                    let resp = client.post_multipart("/api/v1/dishes", form).await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let id = resp
+                            .pointer("/dish/id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-");
+                        println!("Created prep dish {} (id={id})", args.name);
+                    }
+                    Ok(())
+                }
+                DishesCommand::PrepDelete { id } => {
+                    let path = format!("/api/v1/dishes/{}", encode_path_segment(id));
+                    let resp = client.delete_json(&path).await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        println!("Deleted prep dish {id}");
+                    }
+                    Ok(())
+                }
+                DishesCommand::AddPhoto(args) => {
+                    let path = format!(
+                        "/api/v1/dishes/{}/photos",
+                        encode_path_segment(&args.dish_id)
+                    );
+                    let resp = if let Some(ref file) = args.file {
+                        let part = file_to_multipart_part(file).await?;
+                        let mut form = Form::new().part("image", part);
+                        if args.is_cover {
+                            form = form.text("isCover", "1".to_string());
+                        }
+                        client.post_multipart(&path, form).await?
+                    } else if let Some(ref maid) = args.media_asset_id {
+                        client
+                            .post_json(
+                                &path,
+                                &json!({
+                                    "mediaAssetId": maid,
+                                    "isCover": args.is_cover
+                                }),
+                            )
+                            .await?
+                    } else {
+                        return Err(CliError::Input(
+                            "Provide either --file <PATH> or --media-asset-id <ID>".to_string(),
+                        ));
+                    };
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let pid = resp
+                            .pointer("/photo/id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-");
+                        println!("Added photo {pid} to dish {}", args.dish_id);
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        Command::Media { action } => {
+            let client = build_client(&cli)?;
+            match action {
+                MediaCommand::Upload(args) => {
+                    let img_part = file_to_multipart_part(&args.image_path).await?;
+                    let mut form = Form::new().part("image", img_part);
+                    if let Some(ref vid) = args.video {
+                        let vid_part = file_to_multipart_part(vid).await?;
+                        form = form.part("video", vid_part);
+                    }
+                    let resp = client.post_multipart("/api/v1/media", form).await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let mid = resp
+                            .pointer("/media/id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-");
+                        let kind = resp
+                            .pointer("/media/kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("image");
+                        println!("Uploaded media {mid} (kind={kind})");
+                    }
+                    Ok(())
+                }
+                MediaCommand::Delete { id } => {
+                    let path = format!("/api/v1/media/{}", encode_path_segment(id));
+                    let resp = client.delete_json(&path).await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        println!("Deleted media {id}");
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        Command::Drinks { action } => {
+            let client = build_client(&cli)?;
+            match action {
+                DrinksCommand::List { category, q } => {
+                    let mut query = Vec::new();
+                    if let Some(ref c) = category {
+                        query.push(("category", c.clone()));
+                    }
+                    if let Some(ref kw) = q {
+                        query.push(("q", kw.clone()));
+                    }
+                    let resp = client.get_json("/api/v1/drinks", &query).await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let cnt = resp
+                            .get("drinks")
+                            .and_then(Value::as_array)
+                            .map(Vec::len)
+                            .unwrap_or(0);
+                        println!("Drinks: {cnt} item(s)");
+                    }
+                    Ok(())
+                }
+                DrinksCommand::Order(args) => {
+                    let mut body = Map::new();
+                    body.insert("drinkId".to_string(), json!(args.drink_id));
+                    if let Some(ref mid) = args.meal_id {
+                        body.insert("mealId".to_string(), json!(mid));
+                    }
+                    if let Some(ref t) = args.temp {
+                        body.insert("temp".to_string(), json!(t));
+                    }
+                    if let Some(ref s) = args.sugar {
+                        body.insert("sugar".to_string(), json!(s));
+                    }
+                    if let Some(ref n) = args.note {
+                        body.insert("note".to_string(), json!(n));
+                    }
+                    let resp = client
+                        .post_json("/api/v1/drink-orders", &Value::Object(body))
+                        .await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let oid = resp
+                            .pointer("/order/id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("-");
+                        println!("Placed drink order {oid}");
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        Command::Journals { action } => {
+            let client = build_client(&cli)?;
+            match action {
+                JournalsCommand::List(args) => {
+                    let mut query = Vec::new();
+                    if let Some(ref s) = args.section {
+                        query.push(("section", s.clone()));
+                    }
+                    if let Some(ref c) = args.city {
+                        query.push(("city", c.clone()));
+                    }
+                    if let Some(ref cat) = args.category {
+                        query.push(("category", cat.clone()));
+                    }
+                    if let Some(ref v) = args.venue {
+                        query.push(("venue", v.clone()));
+                    }
+                    if let Some(ref kw) = args.q {
+                        query.push(("q", kw.clone()));
+                    }
+                    let resp = client.get_json("/api/v1/journals", &query).await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let total = resp.get("total").and_then(Value::as_u64).unwrap_or(0);
+                        println!("Journals: {total} item(s)");
+                    }
+                    Ok(())
+                }
+                JournalsCommand::Create(args) => {
+                    let body_md = crate::input::read_inline_or_at_file(&args.body)?;
+                    let mut body = Map::new();
+                    body.insert("section".to_string(), json!(args.section));
+                    body.insert("title".to_string(), json!(args.title));
+                    body.insert("bodyMd".to_string(), json!(body_md));
+                    if let Some(ref d) = args.visited_at {
+                        body.insert("visitedAt".to_string(), json!(validate_date(d)?));
+                    }
+                    if let Some(ref v) = args.venue {
+                        body.insert("venueName".to_string(), json!(v));
+                    }
+                    if let Some(ref c) = args.city {
+                        body.insert("city".to_string(), json!(c));
+                    }
+                    if let Some(ref cat) = args.category {
+                        body.insert("cuisineCategory".to_string(), json!(cat));
+                    }
+                    if let Some(sc) = args.score_x10 {
+                        body.insert("scoreX10".to_string(), json!(sc));
+                    }
+                    if !args.media_ids.is_empty() {
+                        body.insert("mediaIds".to_string(), json!(args.media_ids));
+                    }
+                    if !args.dish_ids.is_empty() {
+                        body.insert("dishIds".to_string(), json!(args.dish_ids));
+                    }
+                    let resp = client
+                        .post_json("/api/v1/journals", &Value::Object(body))
+                        .await?;
+                    if cli.json {
+                        print_json(&resp)?;
+                    } else {
+                        let jid = resp.get("id").and_then(Value::as_str).unwrap_or("-");
+                        println!("Created journal {jid}: {}", args.title);
                     }
                     Ok(())
                 }

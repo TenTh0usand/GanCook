@@ -1,0 +1,47 @@
+.gc-kit[data-theme="light"] {
+  color-scheme: light;
+  --gc-paper: #fffefa;
+  --gc-surface: #ffffff;
+  --gc-ink: #201f1b;
+  --gc-muted: #706b62;
+  --gc-line: #17171419;
+  --gc-accent: #ae430b;
+  --gc-tint: #ffede1;
+  --gc-sage: #e6f4ec;
+}
+
+.gc-kit[data-theme="dark"] {
+  color-scheme: dark;
+  --gc-paper: #141311;
+  --gc-surface: #23221f;
+  --gc-ink: #fafaf9;
+  --gc-muted: #acacb0;
+  --gc-line: #ffffff21;
+  --gc-accent: #ff995e;
+  --gc-tint: #402716;
+  --gc-sage: #142c22;
+}
+
+.gc-kit {
+  --gc-serif: Georgia, "Songti SC", "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
+  min-width: 0;
+  color: var(--gc-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.gc-kit :is(.gcd-panel, .gc-meal-section, .gc-meal-title, .gc-meal-greeting, .gcm-work, .gcm-nav, .gc-j-workspace, .gc-j-article, .gc-live, .gc-dp-gallery) {
+  overflow-wrap: anywhere;
+}
+
+.gc-kit :where(:focus-visible) {
+  outline: 2px solid var(--gc-accent);
+  outline-offset: 2px;
+}
+
+.gc-kit[data-motion="reduced"] *,
+.gc-kit[data-motion="reduced"] *::before,
+.gc-kit[data-motion="reduced"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

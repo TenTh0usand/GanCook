@@ -151,12 +151,19 @@ Windows 电脑最大的痛点是**会休眠、关机、没有公网 IP**，而�
 
 ---
 
-## 进阶扩展路线：实况照片（Live Photo / Motion Photo）可选转接层
+## 实况照片（Live Photo / Motion Photo）与双栏食记完整通路（已内置）
 
-为保持主应用 `gancook` 极致轻量（~15MB 内存、不内置 FFmpeg），**实况照片与短视频解析**规划为**完全可选部署的扩展层**（例如未来 `docker compose --profile media` 的独立转接容器）：
+GanCook 主应用（`gancook`）与 Telegram 底座（`gancook-agent`）已内置**零 FFmpeg 依赖**的通用实况照片底座（`POST /api/v1/media` + HTTP `206 Partial Content` Range 流式播放），可直接服务于《天子食经》（外出探店食记）、《尚膳司手札》（居家做菜笔记）与菜谱多图相册：
 
-- **输入端（Telegram 原图/视频优势）**：用户通过 Telegram 发送原图文件（Document）或视频片段，`gancook-agent` 底座原样暂存，不破坏内嵌的实况容器元数据。
-- **可选转接层（Media Transcode Sidecar，按需部署）**：
-  - **Android Motion Photo（小米 / Pixel / 三星）**：解析 JPEG/HEIC 尾部的 XMP `GCamera:MicroVideoOffset` / `Container:Item` 偏移，无损剥离静图 WebP + 内嵌 1.5–3s 短 MP4。
-  - **iPhone Live Photo**：对齐配对 `.heic + .mov` 并按需转码为 Web 友好的轻量 H.264 MP4 + WebP 封面。
-- **前端 PWA 渐进展示**：默认只加载轻盈的 WebP 静图（省流量），检测到附带实况流时在角落显示 `LIVE` 徽章，长按或点击即可在照片墙 / Lightbox 中流畅播放实况瞬间。普通小内存服务器无需部署该转接层，零额外开销。
+1. **手机端 Telegram 零摩擦发送实况照片**：
+   - **Android 手机（小米 / Pixel / 三星 / OPPO 等 Motion Photo）**：在 Telegram 选择「文件（File / 原图不压缩）」发送实况 JPEG，底座保留原始字节不经过重采样；提交至 `POST /api/v1/media` 时，后端纯 Rust 解析 XMP `MicroVideoOffset` / `MotionPhoto` 自动无损切出 WebP 封面 + 缩略图 + 内嵌 MP4。
+   - **iPhone Live Photo / 图文配短视频**：在 Telegram 同组发送（`media_group_id`）或在 10 秒内连续发送一张静态图 + 对应 1.5–4s `.mov` / `.mp4` 短视频，`gancook-agent` 自动识别配对并在 Bridge 暴露 `GET /api/batches/{id}/media/{label}`，执行器调用 `POST /api/v1/media` 合并为 `kind = "live_photo"` 素材并挂入《天子食经》或《尚膳司手札》。
+2. **默认 Agent 能力与预备菜单授权**：
+   - `随手拍记录助手（recorder）` 与 `管家（manager）` 预设默认包含 `write:prep_menu`、`write:drinks`、`write:journals`、`write:media`。
+   - Agent 对**预备菜单（`wishlist` 想吃 / `learning` 学做）拥有完整增删改权限**；当没有实拍图时，默认提示词要求 Agent 自动生成配图或绘制干净的暖色系手绘安全 SVG（严禁 `<script>` / `on*=` / `<foreignObject>` / 外部 URL）。
+   - **转正红线不变**：只有家庭管理员在网页端登录 Session 后，才可将预备菜一键转正至正式菜谱（`POST /api/v1/dishes/{id}/promote`），Agent Token 不可越权转正或修改他人正式菜。
+3. **内置 MCP 工具一览（`/api/mcp`）**：
+   - 预备菜单：`list_prep_dishes`、`create_prep_dish`（支持 `svgContent` / `imageBase64`）、`update_prep_dish`、`delete_prep_dish`
+   - 饮品模块：`list_drinks`、`create_drink_order`
+   - 双栏食记：`list_journals`、`create_journal`、`update_journal`（支持 `section: "shijing" | "shouza"`、`mediaIds`、`dishIds`）
+   - 基础厨房：`get_kitchen_context`、`list_meals`、`create_meal`、`toggle_meal_orders`、`log_prep`、`record_outing`、`search_dishes`、`batch_create_dishes`、`submit_review`、`toggle_duty`、`get_stats`

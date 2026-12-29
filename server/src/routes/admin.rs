@@ -22,7 +22,10 @@ use crate::time_util::{
 };
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Multipart, Path, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, LOCATION};
+use axum::http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, RANGE, X_CONTENT_TYPE_OPTIONS,
+};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -1404,13 +1407,21 @@ pub async fn serve_upload(
 
     let fallback_mime = if rel.ends_with(".webp") {
         "image/webp".to_string()
+    } else if rel.ends_with(".svg") {
+        "image/svg+xml".to_string()
+    } else if rel.ends_with(".mp4") {
+        "video/mp4".to_string()
+    } else if rel.ends_with(".mov") {
+        "video/quicktime".to_string()
     } else {
         mime_guess::from_path(rel)
             .first_or_octet_stream()
             .to_string()
     };
 
-    match serve_file(&state, rel, &fallback_mime).await? {
+    let range_hdr = headers.get(RANGE).and_then(|v| v.to_str().ok());
+
+    match serve_file(&state, rel, &fallback_mime, range_hdr).await? {
         Some(ServedFile::Redirect { url }) => {
             let mut resp = StatusCode::FOUND.into_response();
             if let Ok(loc) = HeaderValue::from_str(&url) {
@@ -1422,11 +1433,48 @@ pub async fn serve_upload(
             );
             Ok(resp)
         }
-        Some(ServedFile::File { body, content_type }) => {
+        Some(ServedFile::RangeNotSatisfiable { total_len }) => {
+            let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(cr) = HeaderValue::from_str(&format!("bytes */{total_len}")) {
+                resp.headers_mut().insert(CONTENT_RANGE, cr);
+            }
+            resp.headers_mut()
+                .insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            Ok(resp)
+        }
+        Some(ServedFile::File {
+            body,
+            content_type,
+            total_len,
+            range,
+        }) => {
+            let body_len = body.len();
             let mut resp = Response::new(Body::from(body));
-            *resp.status_mut() = StatusCode::OK;
+            if let Some((start, end)) = range {
+                *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+                if let Ok(cr) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total_len}")) {
+                    resp.headers_mut().insert(CONTENT_RANGE, cr);
+                }
+            } else {
+                *resp.status_mut() = StatusCode::OK;
+            }
+            if let Ok(cl) = HeaderValue::from_str(&body_len.to_string()) {
+                resp.headers_mut().insert(CONTENT_LENGTH, cl);
+            }
+            resp.headers_mut()
+                .insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
             if let Ok(ct) = HeaderValue::from_str(&content_type) {
                 resp.headers_mut().insert(CONTENT_TYPE, ct);
+            }
+            if content_type.eq_ignore_ascii_case("image/svg+xml") || rel.ends_with(".svg") {
+                resp.headers_mut().insert(
+                    CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+                );
+                resp.headers_mut().insert(
+                    X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                );
             }
             let cc = if is_public_avatar {
                 "public, max-age=31536000, immutable"

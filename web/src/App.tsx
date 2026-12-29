@@ -4,7 +4,8 @@ import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { AppShell } from '@/components/AppShell';
 import { PageSkeleton, ToastProvider } from '@/components/ui';
 import { AppProvider, useApp } from '@/context/AppContext';
-import { I18nProvider } from '@/i18n';
+import { I18nProvider, useI18n } from '@/i18n';
+import { KitProvider } from '@/kit/shared';
 import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import LandingPage from '@/pages/LandingPage';
 import LoginPage from '@/pages/LoginPage';
@@ -102,6 +103,22 @@ function RequireAdmin() {
   return <Outlet />;
 }
 
+function KitBridge({ children }: { children: React.ReactNode }) {
+  const { locale } = useI18n();
+  const { isDark } = useApp();
+  const liveReduced = useLiveReducedMotion();
+
+  return (
+    <KitProvider
+      locale={locale}
+      theme={isDark ? 'dark' : 'light'}
+      reducedMotion={liveReduced}
+    >
+      {children}
+    </KitProvider>
+  );
+}
+
 export default function App() {
   const liveReduced = useLiveReducedMotion();
 
@@ -117,97 +134,123 @@ export default function App() {
       >
         <I18nProvider>
           <AppProvider>
-            <ToastProvider>
-              <BrowserRouter>
-                <Routes>
-                  <Route path="/" element={<LandingPage />} />
-                  <Route path="/setup" element={<SetupPage />} />
-                  <Route path="/login" element={<LoginPage />} />
+            <KitBridge>
+              <ToastProvider>
+                <BrowserRouter>
+                  <Routes>
+                    <Route path="/" element={<LandingPage />} />
+                    <Route path="/setup" element={<SetupPage />} />
+                    <Route path="/login" element={<LoginPage />} />
 
-                  <Route element={<RequireAuth />}>
-                    <Route element={<AppShell />}>
-                      <Route
-                        path="/home"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <HomePage />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        path="/meals"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <MealsPage />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        path="/meals/:id"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <MealDetailPage />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        path="/meals/:id/order"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <MealOrderPage />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        path="/prep"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <PrepPage />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        path="/dishes"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <DishesPage />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        path="/stats"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <StatsPage />
-                          </Suspense>
-                        }
-                      />
-                      <Route path="/wall" element={<Navigate to="/stats" replace />} />
-                      <Route
-                        path="/me"
-                        element={
-                          <Suspense fallback={<PageSkeleton />}>
-                            <MePage />
-                          </Suspense>
-                        }
-                      />
-                      <Route element={<RequireAdmin />}>
+                    <Route element={<RequireAuth />}>
+                      <Route element={<AppShell />}>
                         <Route
-                          path="/admin"
+                          path="/home"
                           element={
                             <Suspense fallback={<PageSkeleton />}>
-                              <AdminPage />
+                              <HomePage />
                             </Suspense>
                           }
                         />
+                        <Route
+                          path="/meals"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <MealsPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/meals/:id"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <MealDetailPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/meals/:id/order"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <MealOrderPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/prep"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <PrepPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/dishes"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <DishesPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/dishes/prep"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <DishesPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/stats"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <StatsPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/stats/dining"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <StatsPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/stats/notes"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <StatsPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route path="/wall" element={<Navigate to="/stats" replace />} />
+                        <Route
+                          path="/me"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <MePage />
+                            </Suspense>
+                          }
+                        />
+                        <Route element={<RequireAdmin />}>
+                          <Route
+                            path="/admin"
+                            element={
+                              <Suspense fallback={<PageSkeleton />}>
+                                <AdminPage />
+                              </Suspense>
+                            }
+                          />
+                        </Route>
                       </Route>
                     </Route>
-                  </Route>
 
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </BrowserRouter>
-            </ToastProvider>
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Routes>
+                </BrowserRouter>
+              </ToastProvider>
+            </KitBridge>
           </AppProvider>
         </I18nProvider>
       </MotionConfig>

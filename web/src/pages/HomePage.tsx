@@ -12,9 +12,11 @@ import {
 } from '@/components/icons';
 import { BowlMark, RiceBowlArt, SteamBowlIcon } from '@/components/illustrations/KitchenArt';
 import { CreateMealSheet } from '@/components/meals/CreateMealSheet';
+import { isDefaultMealTitle } from '@/components/meals/MealDrinksAdapter';
 import { Button, Skeleton } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
+import { MealGreeting, MealTitle } from '@/kit/meal';
 import { api } from '@/lib/api';
 import {
   cn,
@@ -299,18 +301,22 @@ export default function HomePage() {
 
             <div className="mt-32 flex flex-wrap items-end justify-between gap-x-3 gap-y-4">
               <Link to={`/meals/${featuredMeal.id}`} className="min-w-0 flex-[1_1_160px]">
-                <h1 className="flex items-center gap-1.5 text-[14px] font-semibold">
+                <h1 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[15px] font-semibold">
                   <span
                     className={cn(
-                      'size-2 shrink-0 rounded-full',
+                      'size-2 shrink-0 self-center rounded-full',
                       showPhoto
                         ? 'bg-[#ff9145] shadow-[0_0_0_3px_rgba(232,109,47,0.32)]'
                         : 'bg-[var(--hero-art-dot)]',
                     )}
                   />
                   {isOrdering && featuredMeal.date !== effectiveToday && <span className="shrink-0">{mealDate}</span>}
-                  <span className="truncate">{mealDisplayTitle(featuredMeal, t)}</span>
-                  <span className="shrink-0">{t(`status.${featuredMeal.status}`)}</span>
+                  {isDefaultMealTitle(featuredMeal.title) ? (
+                    <MealTitle mealType={featuredMeal.mealType} size="inline" />
+                  ) : (
+                    <span className="truncate">{mealDisplayTitle(featuredMeal, t)}</span>
+                  )}
+                  <span className="shrink-0 text-[13px] opacity-85">{t(`status.${featuredMeal.status}`)}</span>
                 </h1>
                 <div className="my-1 flex flex-wrap items-baseline gap-x-2">
                   <time
@@ -326,6 +332,9 @@ export default function HomePage() {
                 <p className="text-[14px] font-medium opacity-92">
                   {deadline ?? mealDate}
                 </p>
+                <div className="mt-1 text-[13px] opacity-80">
+                  <MealGreeting key={featuredMeal.id} />
+                </div>
               </Link>
               {heroActionHref && (
                 <Link
@@ -512,7 +521,11 @@ export default function HomePage() {
 
                       <span className="flex min-w-0 flex-1 flex-col gap-1">
                         <span className="truncate text-[17px] font-semibold leading-[23px] tracking-[-0.015em] text-ink">
-                          {mealDisplayTitle(meal, t)}
+                          {isDefaultMealTitle(meal.title) ? (
+                            <MealTitle mealType={meal.mealType} size="inline" />
+                          ) : (
+                            mealDisplayTitle(meal, t)
+                          )}
                         </span>
                         <span className="truncate text-[13px] leading-[19px] text-ink-muted">
                           {metaLine}

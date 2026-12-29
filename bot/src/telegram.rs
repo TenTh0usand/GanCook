@@ -19,11 +19,32 @@ pub struct TgMessage {
     pub chat: TgChat,
     pub from: Option<TgUser>,
     pub date: i64,
+    pub media_group_id: Option<String>,
     pub text: Option<String>,
     pub caption: Option<String>,
     pub photo: Option<Vec<TgPhotoSize>>,
+    pub video: Option<TgVideo>,
     pub document: Option<TgDocument>,
     pub voice: Option<TgVoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TgMediaAttachment {
+    /// Standard compressed Telegram photo (`message.photo`).
+    Photo { file_id: String },
+    /// Original uncompressed image sent as File/Document (preserves Android Motion Photo trailing MP4).
+    RawImageDocument {
+        file_id: String,
+        mime: String,
+        file_name: Option<String>,
+    },
+    /// Video clip (`message.video` or `document` with MP4/MOV mime/ext) for Live Photo pairing.
+    Video {
+        file_id: String,
+        mime: String,
+        file_name: Option<String>,
+        duration_secs: Option<i64>,
+    },
 }
 
 impl TgMessage {
@@ -34,6 +55,82 @@ impl TgMessage {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
+    }
+
+    pub fn media_attachment(&self) -> Option<TgMediaAttachment> {
+        if let Some(photos) = &self.photo {
+            if let Some(best) = photos.iter().max_by_key(|p| {
+                (
+                    p.file_size.unwrap_or(0),
+                    (p.width.max(0) as u64).saturating_mul(p.height.max(0) as u64),
+                )
+            }) {
+                return Some(TgMediaAttachment::Photo {
+                    file_id: best.file_id.clone(),
+                });
+            }
+        }
+        if let Some(vid) = &self.video {
+            let mime = vid
+                .mime_type
+                .clone()
+                .unwrap_or_else(|| "video/mp4".to_string());
+            return Some(TgMediaAttachment::Video {
+                file_id: vid.file_id.clone(),
+                mime,
+                file_name: vid.file_name.clone(),
+                duration_secs: vid.duration,
+            });
+        }
+        if let Some(doc) = &self.document {
+            let mime_lower = doc
+                .mime_type
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let fname_lower = doc
+                .file_name
+                .as_deref()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            if mime_lower == "video/mp4"
+                || mime_lower == "video/quicktime"
+                || fname_lower.ends_with(".mp4")
+                || fname_lower.ends_with(".mov")
+            {
+                let mime = if mime_lower == "video/quicktime" || fname_lower.ends_with(".mov") {
+                    "video/quicktime".to_string()
+                } else {
+                    "video/mp4".to_string()
+                };
+                return Some(TgMediaAttachment::Video {
+                    file_id: doc.file_id.clone(),
+                    mime,
+                    file_name: doc.file_name.clone(),
+                    duration_secs: None,
+                });
+            }
+
+            if mime_lower.starts_with("image/")
+                || fname_lower.ends_with(".jpg")
+                || fname_lower.ends_with(".jpeg")
+                || fname_lower.ends_with(".png")
+                || fname_lower.ends_with(".webp")
+            {
+                let mime = if !mime_lower.is_empty() {
+                    mime_lower
+                } else {
+                    "image/jpeg".to_string()
+                };
+                return Some(TgMediaAttachment::RawImageDocument {
+                    file_id: doc.file_id.clone(),
+                    mime,
+                    file_name: doc.file_name.clone(),
+                });
+            }
+        }
+        None
     }
 
     pub fn best_photo_file_id(&self) -> Option<&str> {
@@ -81,9 +178,22 @@ pub struct TgPhotoSize {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct TgVideo {
+    pub file_id: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub duration: Option<i64>,
+    pub mime_type: Option<String>,
+    pub file_name: Option<String>,
+    pub file_size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct TgDocument {
     pub file_id: String,
     pub mime_type: Option<String>,
+    pub file_name: Option<String>,
+    pub file_size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -441,4 +551,104 @@ fn truncate_tg_text(text: &str) -> String {
     let mut out: String = text.chars().take(MAX_TG_TEXT_CHARS).collect();
     out.push_str("\n…（内容过长已截断）");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_msg() -> TgMessage {
+        TgMessage {
+            message_id: 1,
+            date: 1_700_000_000,
+            chat: TgChat {
+                id: 42,
+                chat_type: "private".to_string(),
+            },
+            from: Some(TgUser {
+                id: 42,
+                first_name: Some("Tester".to_string()),
+                username: None,
+            }),
+            text: None,
+            caption: None,
+            media_group_id: None,
+            photo: None,
+            video: None,
+            document: None,
+            voice: None,
+        }
+    }
+
+    #[test]
+    fn classifies_photo_raw_image_document_and_video_attachments() {
+        let mut photo_msg = base_msg();
+        photo_msg.photo = Some(vec![
+            TgPhotoSize {
+                file_id: "small".to_string(),
+                width: 90,
+                height: 90,
+                file_size: Some(1024),
+            },
+            TgPhotoSize {
+                file_id: "large".to_string(),
+                width: 1280,
+                height: 960,
+                file_size: Some(120_000),
+            },
+        ]);
+        assert!(matches!(
+            photo_msg.media_attachment(),
+            Some(TgMediaAttachment::Photo { ref file_id }) if file_id == "large"
+        ));
+
+        let mut doc_img = base_msg();
+        doc_img.document = Some(TgDocument {
+            file_id: "raw_motion_jpg".to_string(),
+            mime_type: Some("image/jpeg".to_string()),
+            file_name: Some("MVIMG_20261229.jpg".to_string()),
+            file_size: Some(3_500_000),
+        });
+        assert!(matches!(
+            doc_img.media_attachment(),
+            Some(TgMediaAttachment::RawImageDocument {
+                ref file_id,
+                ..
+            }) if file_id == "raw_motion_jpg"
+        ));
+
+        let mut doc_mov = base_msg();
+        doc_mov.document = Some(TgDocument {
+            file_id: "iphone_mov".to_string(),
+            mime_type: Some("video/quicktime".to_string()),
+            file_name: Some("IMG_0001.MOV".to_string()),
+            file_size: Some(2_400_000),
+        });
+        assert!(matches!(
+            doc_mov.media_attachment(),
+            Some(TgMediaAttachment::Video {
+                ref file_id,
+                ..
+            }) if file_id == "iphone_mov"
+        ));
+
+        let mut vid_msg = base_msg();
+        vid_msg.video = Some(TgVideo {
+            file_id: "tg_vid".to_string(),
+            width: Some(1080),
+            height: Some(1920),
+            duration: Some(3),
+            mime_type: Some("video/mp4".to_string()),
+            file_name: Some("live.mp4".to_string()),
+            file_size: Some(1_200_000),
+        });
+        assert!(matches!(
+            vid_msg.media_attachment(),
+            Some(TgMediaAttachment::Video {
+                ref file_id,
+                duration_secs: Some(3),
+                ..
+            }) if file_id == "tg_vid"
+        ));
+    }
 }

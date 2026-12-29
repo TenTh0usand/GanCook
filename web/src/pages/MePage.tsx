@@ -28,6 +28,8 @@ import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { cn } from '@/lib/format';
+import type { DutyDay } from '@/kit/duties';
+import { MEAL_TYPE_MAP, ROLE_META } from '@/lib/roles';
 import type {
   AccentTheme,
   ColorSchemePref,
@@ -83,7 +85,10 @@ export default function MePage() {
   // Duties state
   const [duties, setDuties] = useState<DutiesData | null>(null);
   const [dutiesLoading, setDutiesLoading] = useState(true);
+  const [dutiesLoadError, setDutiesLoadError] = useState<string | undefined>(undefined);
   const [pendingDutyKey, setPendingDutyKey] = useState<string | null>(null);
+  const [dutyFeedback, setDutyFeedback] = useState<Partial<Record<DutyDay, string>>>({});
+  const [dutyError, setDutyError] = useState<Partial<Record<DutyDay, string>>>({});
 
   // Edit profile sheet
   const [editProfileOpen, setEditProfileOpen] = useState(false);
@@ -107,15 +112,17 @@ export default function MePage() {
   const logoutRowHover = useIconHover<HTMLButtonElement>();
 
   const loadDuties = useCallback(async () => {
+    setDutiesLoadError(undefined);
     try {
       const res = await api.duties.get();
       setDuties(res);
-    } catch {
-      // silent fallback; keep last known duties
+      setDutyError({});
+    } catch (err) {
+      setDutiesLoadError(err instanceof ApiError ? err.message : t('err.network'));
     } finally {
       setDutiesLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadDuties();
@@ -125,38 +132,71 @@ export default function MePage() {
     date: string,
     slot: MealType,
     kind: DutyKind,
+    nextVal: boolean,
   ) => {
     if (!duties || pendingDutyKey) return;
     const key = `${date}:${slot}:${kind}`;
     setPendingDutyKey(key);
 
-    const isToday = date === duties.today;
-    const targetKey = isToday ? 'todaySlots' : 'yesterdaySlots';
+    const dayKey: DutyDay = date === duties.today ? 'today' : 'yesterday';
+    const targetKey = dayKey === 'today' ? 'todaySlots' : 'yesterdaySlots';
     const prevVal = duties[targetKey]?.[slot]?.[kind] ?? false;
 
+    setDutyError((prev) => ({ ...prev, [dayKey]: undefined }));
     setDuties((prev) => {
       if (!prev) return prev;
       const daySlots = prev[targetKey];
       const slotState = daySlots[slot] ?? {
         prep: false,
         cook: false,
+        order: false,
         clean: false,
       };
       return {
         ...prev,
         [targetKey]: {
           ...daySlots,
-          [slot]: { ...slotState, [kind]: !prevVal },
+          [slot]: { ...slotState, [kind]: nextVal },
         },
       };
     });
 
     try {
       await api.duties.toggle({ date, slot, kind });
+      const slotLabel = t(MEAL_TYPE_MAP[slot].labelKey);
+      const kindLabel = t(ROLE_META[kind].labelKey);
+      const fb =
+        locale === 'en'
+          ? nextVal
+            ? `Logged ${slotLabel} ${kindLabel}`
+            : `Removed ${slotLabel} ${kindLabel}`
+          : nextVal
+            ? `已记录${slotLabel}${kindLabel}`
+            : `已取消${slotLabel}${kindLabel}`;
+      setDutyFeedback((prev) => ({ ...prev, [dayKey]: fb }));
       await loadDuties();
     } catch (err) {
-      await loadDuties();
+      // Revert strictly the affected day's slot so the other day's edits stay intact
+      setDuties((prev) => {
+        if (!prev) return prev;
+        const daySlots = prev[targetKey];
+        const slotState = daySlots[slot] ?? {
+          prep: false,
+          cook: false,
+          order: false,
+          clean: false,
+        };
+        return {
+          ...prev,
+          [targetKey]: {
+            ...daySlots,
+            [slot]: { ...slotState, [kind]: prevVal },
+          },
+        };
+      });
       const msg = err instanceof ApiError ? err.message : t('err.network');
+      setDutyFeedback((prev) => ({ ...prev, [dayKey]: undefined }));
+      setDutyError((prev) => ({ ...prev, [dayKey]: msg }));
       toast.error(msg);
     } finally {
       setPendingDutyKey(null);
@@ -280,7 +320,17 @@ export default function MePage() {
             data={duties}
             loading={dutiesLoading}
             pendingKey={pendingDutyKey}
-            onToggle={(date, slot, kind) => void handleToggleDuty(date, slot, kind)}
+            loadError={dutiesLoadError}
+            dayFeedback={dutyFeedback}
+            dayError={dutyError}
+            onRetry={() => {
+              setDutyError({});
+              setDutiesLoading(true);
+              void loadDuties();
+            }}
+            onToggle={(date, slot, kind, next) =>
+              void handleToggleDuty(date, slot, kind, next)
+            }
           />
         </div>
 

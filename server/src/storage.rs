@@ -15,8 +15,10 @@ use reqwest::{Method, Url};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::io::SeekFrom;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -71,8 +73,83 @@ pub struct LiveS3 {
 
 #[derive(Debug)]
 pub enum ServedFile {
-    File { body: Vec<u8>, content_type: String },
-    Redirect { url: String },
+    File {
+        body: Vec<u8>,
+        content_type: String,
+        total_len: u64,
+        /// `Some((start, end))` inclusive byte range for `206 Partial Content`.
+        range: Option<(u64, u64)>,
+    },
+    RangeNotSatisfiable {
+        total_len: u64,
+    },
+    Redirect {
+        url: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParsedRange {
+    None,
+    Satisfiable(u64, u64),
+    Unsatisfiable,
+}
+
+/// Parse single HTTP `Range: bytes=...` header against `total_len`.
+pub fn parse_byte_range(header: Option<&str>, total_len: u64) -> ParsedRange {
+    let Some(raw) = header.map(str::trim).filter(|s| !s.is_empty()) else {
+        return ParsedRange::None;
+    };
+    let Some(spec) = raw
+        .strip_prefix("bytes=")
+        .or_else(|| raw.strip_prefix("BYTES="))
+    else {
+        return ParsedRange::None;
+    };
+    // Only single range; if multi-range, ignore range and serve 200.
+    let first = spec.split(',').next().unwrap_or("").trim();
+    if spec.contains(',') {
+        return ParsedRange::None;
+    }
+    if total_len == 0 {
+        return ParsedRange::Unsatisfiable;
+    }
+    let Some((start_str, end_str)) = first.split_once('-') else {
+        return ParsedRange::Unsatisfiable;
+    };
+    let start_s = start_str.trim();
+    let end_s = end_str.trim();
+
+    if start_s.is_empty() {
+        // Suffix range: bytes=-N
+        let Ok(suffix) = end_s.parse::<u64>() else {
+            return ParsedRange::Unsatisfiable;
+        };
+        if suffix == 0 {
+            return ParsedRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ParsedRange::Satisfiable(start, total_len - 1);
+    }
+
+    let Ok(start) = start_s.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if start >= total_len {
+        return ParsedRange::Unsatisfiable;
+    }
+    let end = if end_s.is_empty() {
+        total_len - 1
+    } else {
+        let Ok(parsed_end) = end_s.parse::<u64>() else {
+            return ParsedRange::Unsatisfiable;
+        };
+        if parsed_end < start {
+            return ParsedRange::Unsatisfiable;
+        }
+        parsed_end.min(total_len - 1)
+    };
+    ParsedRange::Satisfiable(start, end)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -436,6 +513,16 @@ async fn s3_get(
     live: &LiveS3,
     key: &str,
 ) -> Result<(Vec<u8>, Option<String>), String> {
+    let (body, ct, _, _) = s3_get_with_range(http, live, key, None).await?;
+    Ok((body, ct))
+}
+
+async fn s3_get_with_range(
+    http: &reqwest::Client,
+    live: &LiveS3,
+    key: &str,
+    range_header: Option<&str>,
+) -> Result<(Vec<u8>, Option<String>, Option<(u64, u64, u64)>, bool), String> {
     let url = object_url(live, key);
     let amz_date = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let sig = sign_s3_request(
@@ -449,26 +536,58 @@ async fn s3_get(
     )
     .map_err(|e| e.message)?;
 
-    let resp = http
+    let mut req = http
         .request(Method::GET, &url)
         .header(HOST, sig.host)
         .header("x-amz-date", sig.amz_date)
         .header("x-amz-content-sha256", sig.payload_hash)
-        .header(AUTHORIZATION, sig.authorization)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+        .header(AUTHORIZATION, sig.authorization);
 
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
+    if let Some(r) = range_header {
+        req = req.header("Range", r);
+    }
+
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    if status.as_u16() == 416 {
+        let total = resp
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit('/').next())
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        return Ok((Vec::new(), None, Some((0, 0, total)), true));
+    }
+    if !status.is_success() {
+        return Err(format!("HTTP {}", status));
     }
     let ct = resp
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+    let content_range = if status.as_u16() == 206 {
+        resp.headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_header)
+    } else {
+        None
+    };
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-    Ok((bytes, ct))
+    Ok((bytes, ct, content_range, false))
+}
+
+fn parse_content_range_header(val: &str) -> Option<(u64, u64, u64)> {
+    let rest = val.trim().strip_prefix("bytes ")?;
+    let (span, total_s) = rest.split_once('/')?;
+    let (start_s, end_s) = span.split_once('-')?;
+    Some((
+        start_s.trim().parse().ok()?,
+        end_s.trim().parse().ok()?,
+        total_s.trim().parse().ok()?,
+    ))
 }
 
 async fn s3_delete(http: &reqwest::Client, live: &LiveS3, key: &str) -> Result<(), String> {
@@ -574,6 +693,7 @@ pub async fn serve_file(
     state: &AppState,
     rel: &str,
     fallback_mime: &str,
+    range_header: Option<&str>,
 ) -> AppResult<Option<ServedFile>> {
     if let Some(s3_key) = rel.strip_prefix("s3/") {
         // Fast path: if a public CDN/custom domain is configured (e.g. Cloudflare R2 publicBase),
@@ -605,11 +725,23 @@ pub async fn serve_file(
         let Some(live) = live else {
             return Ok(None);
         };
-        return match s3_get(&state.http, &live, s3_key).await {
-            Ok((body, ct)) => Ok(Some(ServedFile::File {
-                body,
-                content_type: ct.unwrap_or_else(|| fallback_mime.to_string()),
-            })),
+        return match s3_get_with_range(&state.http, &live, s3_key, range_header).await {
+            Ok((_, _, cr, true)) => {
+                let total_len = cr.map(|(_, _, tot)| tot).unwrap_or(0);
+                Ok(Some(ServedFile::RangeNotSatisfiable { total_len }))
+            }
+            Ok((body, ct, cr, false)) => {
+                let (total_len, range) = match cr {
+                    Some((s, e, tot)) => (tot, Some((s, e))),
+                    None => (body.len() as u64, None),
+                };
+                Ok(Some(ServedFile::File {
+                    body,
+                    content_type: ct.unwrap_or_else(|| fallback_mime.to_string()),
+                    total_len,
+                    range,
+                }))
+            }
             Err(_) => Ok(None),
         };
     }
@@ -617,12 +749,39 @@ pub async fn serve_file(
     let Some(abs) = resolve_upload_path(&state.config.upload_dir, rel) else {
         return Ok(None);
     };
-    match tokio::fs::read(abs).await {
-        Ok(body) => Ok(Some(ServedFile::File {
-            body,
-            content_type: fallback_mime.to_string(),
-        })),
-        Err(_) => Ok(None),
+    let mut file = match tokio::fs::File::open(abs).await {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    let total_len = match file.metadata().await {
+        Ok(m) => m.len(),
+        Err(_) => return Ok(None),
+    };
+
+    match parse_byte_range(range_header, total_len) {
+        ParsedRange::Unsatisfiable => Ok(Some(ServedFile::RangeNotSatisfiable { total_len })),
+        ParsedRange::Satisfiable(start, end) => {
+            let take_len = end - start + 1;
+            file.seek(SeekFrom::Start(start)).await?;
+            let mut body = Vec::with_capacity(take_len.min(4 * 1024 * 1024) as usize);
+            file.take(take_len).read_to_end(&mut body).await?;
+            Ok(Some(ServedFile::File {
+                body,
+                content_type: fallback_mime.to_string(),
+                total_len,
+                range: Some((start, end)),
+            }))
+        }
+        ParsedRange::None => {
+            let mut body = Vec::with_capacity(total_len.min(4 * 1024 * 1024) as usize);
+            file.read_to_end(&mut body).await?;
+            Ok(Some(ServedFile::File {
+                body,
+                content_type: fallback_mime.to_string(),
+                total_len,
+                range: None,
+            }))
+        }
     }
 }
 

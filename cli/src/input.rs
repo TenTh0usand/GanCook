@@ -247,7 +247,10 @@ pub fn guess_image_mime(path: &Path) -> &'static str {
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
         Some("bmp") => "image/bmp",
+        Some("svg") => "image/svg+xml",
         Some("heic") | Some("heif") => "image/heic",
+        Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
         _ => "application/octet-stream",
     }
 }

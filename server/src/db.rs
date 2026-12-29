@@ -377,6 +377,152 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
             version INTEGER PRIMARY KEY NOT NULL,
             applied_at INTEGER NOT NULL
         );
+
+        -- v3: Universal media assets (images & Live Photos / Motion Photos)
+        CREATE TABLE IF NOT EXISTS media_assets (
+            id TEXT PRIMARY KEY NOT NULL,
+            kind TEXT DEFAULT 'image' NOT NULL,
+            image_path TEXT NOT NULL,
+            thumb_path TEXT NOT NULL,
+            live_video_path TEXT,
+            live_video_mime TEXT,
+            live_duration_ms INTEGER,
+            width INTEGER,
+            height INTEGER,
+            size_bytes INTEGER,
+            uploaded_by TEXT,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            FOREIGN KEY (uploaded_by) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_media_assets_created ON media_assets (created_at DESC);
+
+        -- v3: Independent drinks catalog & orders
+        CREATE TABLE IF NOT EXISTS drink_categories (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            parent_id TEXT,
+            badge TEXT,
+            sort INTEGER DEFAULT 0 NOT NULL,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS drinks (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            recipe_md TEXT,
+            image_path TEXT,
+            tags TEXT DEFAULT '[]',
+            category TEXT,
+            subcategory TEXT,
+            temp_options TEXT DEFAULT '["ice","hot"]',
+            sugar_options TEXT DEFAULT '["none","half","standard"]',
+            default_temp TEXT,
+            default_sugar TEXT,
+            status TEXT DEFAULT 'active' NOT NULL,
+            pinned INTEGER DEFAULT 0 NOT NULL,
+            created_by TEXT,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            updated_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            FOREIGN KEY (created_by) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_drinks_status ON drinks (status);
+
+        CREATE TABLE IF NOT EXISTS drink_orders (
+            id TEXT PRIMARY KEY NOT NULL,
+            drink_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            maker_id TEXT,
+            meal_id TEXT,
+            date TEXT NOT NULL,
+            temp TEXT,
+            sugar TEXT,
+            note TEXT,
+            status TEXT DEFAULT 'ordered' NOT NULL,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            FOREIGN KEY (drink_id) REFERENCES drinks(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+            FOREIGN KEY (maker_id) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE SET NULL,
+            FOREIGN KEY (meal_id) REFERENCES meals(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_drink_orders_date ON drink_orders (date DESC);
+        CREATE INDEX IF NOT EXISTS idx_drink_orders_drink ON drink_orders (drink_id);
+        CREATE INDEX IF NOT EXISTS idx_drink_orders_meal ON drink_orders (meal_id);
+
+        -- v3: Dual-section food journals (天子食经 shijing & 尚膳司手札 shouza)
+        CREATE TABLE IF NOT EXISTS food_journals (
+            id TEXT PRIMARY KEY NOT NULL,
+            section TEXT DEFAULT 'shijing' NOT NULL,
+            title TEXT NOT NULL,
+            subtitle TEXT,
+            body_md TEXT DEFAULT '' NOT NULL,
+            visited_at TEXT NOT NULL,
+            venue_id TEXT,
+            venue_name TEXT,
+            city TEXT,
+            district TEXT,
+            cuisine_category TEXT,
+            tags TEXT DEFAULT '[]' NOT NULL,
+            score_x10 INTEGER,
+            cost_cents INTEGER,
+            headcount INTEGER,
+            meal_id TEXT,
+            cover_media_id TEXT,
+            pinned INTEGER DEFAULT 0 NOT NULL,
+            status TEXT DEFAULT 'published' NOT NULL,
+            author_id TEXT,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            updated_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            FOREIGN KEY (venue_id) REFERENCES venues(id) ON UPDATE NO ACTION ON DELETE SET NULL,
+            FOREIGN KEY (meal_id) REFERENCES meals(id) ON UPDATE NO ACTION ON DELETE SET NULL,
+            FOREIGN KEY (cover_media_id) REFERENCES media_assets(id) ON UPDATE NO ACTION ON DELETE SET NULL,
+            FOREIGN KEY (author_id) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_journals_sec_date ON food_journals (section, status, visited_at DESC, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_journals_city ON food_journals (city);
+        CREATE INDEX IF NOT EXISTS idx_journals_category ON food_journals (cuisine_category);
+        CREATE INDEX IF NOT EXISTS idx_journals_venue ON food_journals (venue_name);
+        CREATE INDEX IF NOT EXISTS idx_journals_score ON food_journals (score_x10 DESC);
+
+        CREATE TABLE IF NOT EXISTS journal_media (
+            id TEXT PRIMARY KEY NOT NULL,
+            journal_id TEXT NOT NULL,
+            media_id TEXT NOT NULL,
+            caption TEXT,
+            sort INTEGER DEFAULT 0 NOT NULL,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            FOREIGN KEY (journal_id) REFERENCES food_journals(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+            FOREIGN KEY (media_id) REFERENCES media_assets(id) ON UPDATE NO ACTION ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_journal_media_jid ON journal_media (journal_id, sort ASC);
+
+        CREATE TABLE IF NOT EXISTS journal_dishes (
+            journal_id TEXT NOT NULL,
+            dish_id TEXT NOT NULL,
+            sort INTEGER DEFAULT 0 NOT NULL,
+            PRIMARY KEY (journal_id, dish_id),
+            FOREIGN KEY (journal_id) REFERENCES food_journals(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+            FOREIGN KEY (dish_id) REFERENCES dishes(id) ON UPDATE NO ACTION ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_journal_dishes_dish ON journal_dishes (dish_id);
+
+        -- v3: Multi-photo gallery per dish (supports cover switch & optional Live Photo media_asset_id)
+        CREATE TABLE IF NOT EXISTS dish_photos (
+            id TEXT PRIMARY KEY NOT NULL,
+            dish_id TEXT NOT NULL,
+            image_path TEXT NOT NULL,
+            thumb_path TEXT,
+            media_asset_id TEXT,
+            is_cover INTEGER DEFAULT 0 NOT NULL,
+            sort INTEGER DEFAULT 0 NOT NULL,
+            created_by TEXT,
+            created_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+            FOREIGN KEY (dish_id) REFERENCES dishes(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+            FOREIGN KEY (media_asset_id) REFERENCES media_assets(id) ON UPDATE NO ACTION ON DELETE SET NULL,
+            FOREIGN KEY (created_by) REFERENCES users(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_dish_photos_dish
+            ON dish_photos (dish_id, is_cover DESC, sort ASC, created_at ASC);
         "#,
     )?;
 
@@ -396,6 +542,53 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
             [],
         )?;
     }
+    // v3 additive columns for prep menu (预备菜单: wishlist / learning) & recipes
+    if !dish_cols.contains("menu_stage") {
+        conn.execute(
+            "ALTER TABLE dishes ADD COLUMN menu_stage TEXT DEFAULT 'formal' NOT NULL",
+            [],
+        )?;
+    }
+    if !dish_cols.contains("prep_kind") {
+        conn.execute("ALTER TABLE dishes ADD COLUMN prep_kind TEXT", [])?;
+    }
+    if !dish_cols.contains("recipe_md") {
+        conn.execute("ALTER TABLE dishes ADD COLUMN recipe_md TEXT", [])?;
+    }
+    if !dish_cols.contains("source_url") {
+        conn.execute("ALTER TABLE dishes ADD COLUMN source_url TEXT", [])?;
+    }
+    if !dish_cols.contains("promoted_by") {
+        conn.execute("ALTER TABLE dishes ADD COLUMN promoted_by TEXT", [])?;
+    }
+    if !dish_cols.contains("promoted_at") {
+        conn.execute("ALTER TABLE dishes ADD COLUMN promoted_at INTEGER", [])?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_dishes_stage ON dishes (menu_stage, status)",
+        [],
+    )?;
+
+    // v3 additive link from meal_photos -> media_assets for site-wide Live Photo reuse
+    let photo_cols = table_columns(conn, "meal_photos")?;
+    if !photo_cols.contains("media_asset_id") {
+        conn.execute(
+            "ALTER TABLE meal_photos ADD COLUMN media_asset_id TEXT",
+            [],
+        )?;
+    }
+
+    // v3 idempotent backfill: mirror existing dishes.image_path into dish_photos cover row
+    conn.execute(
+        "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by, created_at)
+         SELECT lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+                d.id, d.image_path, NULL, NULL, 1, 0, d.created_by, d.created_at
+         FROM dishes d
+         WHERE d.image_path IS NOT NULL
+           AND trim(d.image_path) != ''
+           AND NOT EXISTS (SELECT 1 FROM dish_photos dp WHERE dp.dish_id = d.id)",
+        [],
+    )?;
 
     let review_cols = table_columns(conn, "reviews")?;
     if !review_cols.contains("score_x10") {
@@ -473,8 +666,9 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         )?;
     }
 
-    // 3. Seed 19 default dish categories (idempotent).
+    // 3. Seed 19 default dish categories & 6 default drink categories (idempotent).
     seed_default_categories(conn)?;
+    seed_default_drink_categories(conn)?;
 
     if added_dish_category {
         conn.execute(
@@ -514,7 +708,29 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         "INSERT OR IGNORE INTO _gancook_v2_migrations (version, applied_at) VALUES (2, ?)",
         params![now_sec()],
     )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO _gancook_v2_migrations (version, applied_at) VALUES (3, ?)",
+        params![now_sec()],
+    )?;
 
+    Ok(())
+}
+
+pub fn seed_default_drink_categories(conn: &Connection) -> AppResult<()> {
+    const DEFAULTS: [(&str, &str, Option<&str>, i64); 6] = [
+        ("coffee", "咖啡", None, 10),
+        ("tea", "茶饮", None, 20),
+        ("milk_tea", "奶茶特调", None, 30),
+        ("juice", "果蔬汁", None, 40),
+        ("alcohol", "微醺酒水", None, 50),
+        ("other", "其他", None, 99),
+    ];
+    let mut stmt = conn.prepare(
+        "INSERT OR IGNORE INTO drink_categories (id, name, parent_id, sort) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (id, name, parent_id, sort) in DEFAULTS {
+        stmt.execute(params![id, name, parent_id, sort])?;
+    }
     Ok(())
 }
 

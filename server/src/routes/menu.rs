@@ -1,10 +1,10 @@
 use crate::auth::{
     check_idempotency, extract_idempotency_key, idempotent_json_response, record_audit_log,
-    save_idempotency, ScopedAuth,
+    save_idempotency, AuthPrincipal, ScopedAuth, SessionAdmin,
 };
 use crate::db::get_family_settings;
 use crate::error::{AppError, AppResult};
-use crate::media::process_standard_image;
+use crate::media::process_dish_or_svg_image;
 use crate::state::AppState;
 use crate::storage::{put_file, remove_file};
 use crate::time_util::{add_days, is_valid_date, now_sec, today_local};
@@ -14,6 +14,8 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::Json;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -47,16 +49,40 @@ pub struct CookLogItem {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DishPhotoItem {
+    pub id: String,
+    pub dish_id: String,
+    pub image_path: String,
+    pub thumb_path: Option<String>,
+    pub media_asset_id: Option<String>,
+    pub live_video_path: Option<String>,
+    pub live_video_mime: Option<String>,
+    pub is_cover: bool,
+    pub sort: i64,
+    pub created_by: Option<String>,
+    pub created_at: i64,
+    pub can_delete: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DishItem {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
     pub image_path: Option<String>,
+    pub photos: Vec<DishPhotoItem>,
     pub tags: Vec<String>,
     pub status: String,
     pub category: Option<String>,
     pub subcategory: Option<String>,
     pub pinned: bool,
+    pub menu_stage: String,
+    pub prep_kind: Option<String>,
+    pub recipe_md: Option<String>,
+    pub source_url: Option<String>,
+    pub promoted_by: Option<String>,
+    pub promoted_at: Option<i64>,
     pub created_by: Option<String>,
     pub created_at: i64,
     pub cook_total: usize,
@@ -93,13 +119,17 @@ pub struct MenuResponse {
 #[serde(rename_all = "camelCase")]
 pub struct MenuQuery {
     pub include_archived: Option<String>,
+    pub stage: Option<String>,
+    pub prep_kind: Option<String>,
 }
 
 pub fn load_categories(conn: &Connection) -> AppResult<Vec<CategoryItem>> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT COALESCE(NULLIF(category, ''), 'other'), subcategory FROM dishes WHERE status = 'active'",
+            "SELECT COALESCE(NULLIF(category, ''), 'other'), subcategory
+             FROM dishes
+             WHERE status = 'active' AND menu_stage = 'formal'",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -184,13 +214,15 @@ fn compute_cook_stats(
     Ok(stats)
 }
 
-fn load_dishes_hydrated(
+pub fn load_dishes_hydrated(
     conn: &Connection,
     me_id: &str,
     me_is_admin: bool,
     today: &str,
     include_archived: bool,
     single_id: Option<&str>,
+    stage_filter: Option<&str>,
+    prep_kind_filter: Option<&str>,
 ) -> AppResult<Vec<DishItem>> {
     let cutoff_90 = add_days(today, -90).unwrap_or_else(|| "1970-01-01".to_string());
     let stats = compute_cook_stats(conn, &cutoff_90)?;
@@ -228,14 +260,55 @@ fn load_dishes_hydrated(
         }
     }
 
+    // Load dish_photos grouped by dish (joined with optional media_assets for Live Photo support)
+    let mut photos_by_dish: HashMap<String, Vec<DishPhotoItem>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT dp.id, dp.dish_id, dp.image_path, COALESCE(dp.thumb_path, ma.thumb_path),
+                    dp.media_asset_id, ma.live_video_path, ma.live_video_mime,
+                    dp.is_cover, dp.sort, dp.created_by, dp.created_at
+             FROM dish_photos dp
+             LEFT JOIN media_assets ma ON ma.id = dp.media_asset_id
+             ORDER BY dp.is_cover DESC, dp.sort ASC, dp.created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let created_by: Option<String> = r.get(9)?;
+            let can_del = me_is_admin || created_by.as_deref() == Some(me_id);
+            Ok(DishPhotoItem {
+                id: r.get(0)?,
+                dish_id: r.get(1)?,
+                image_path: r.get(2)?,
+                thumb_path: r.get(3)?,
+                media_asset_id: r.get(4)?,
+                live_video_path: r.get(5)?,
+                live_video_mime: r.get(6)?,
+                is_cover: r.get::<_, i64>(7)? != 0,
+                sort: r.get(8)?,
+                created_by,
+                created_at: r.get(10)?,
+                can_delete: can_del,
+            })
+        })?;
+        for row in rows {
+            let item = row?;
+            photos_by_dish
+                .entry(item.dish_id.clone())
+                .or_default()
+                .push(item);
+        }
+    }
+
     let sql = if single_id.is_some() {
-        "SELECT id, name, description, image_path, tags, status, category, subcategory, pinned, created_by, created_at
+        "SELECT id, name, description, image_path, tags, status, category, subcategory, pinned,
+                created_by, created_at, menu_stage, prep_kind, recipe_md, source_url, promoted_by, promoted_at
          FROM dishes WHERE id = ?1"
     } else if include_archived {
-        "SELECT id, name, description, image_path, tags, status, category, subcategory, pinned, created_by, created_at
+        "SELECT id, name, description, image_path, tags, status, category, subcategory, pinned,
+                created_by, created_at, menu_stage, prep_kind, recipe_md, source_url, promoted_by, promoted_at
          FROM dishes ORDER BY created_at DESC"
     } else {
-        "SELECT id, name, description, image_path, tags, status, category, subcategory, pinned, created_by, created_at
+        "SELECT id, name, description, image_path, tags, status, category, subcategory, pinned,
+                created_by, created_at, menu_stage, prep_kind, recipe_md, source_url, promoted_by, promoted_at
          FROM dishes WHERE status = 'active' ORDER BY created_at DESC"
     };
 
@@ -248,19 +321,34 @@ fn load_dishes_hydrated(
             .unwrap_or_default();
         let created_by: Option<String> = r.get(9)?;
         let created_at: i64 = r.get(10)?;
+        let menu_stage: String = r.get(11)?;
         let (cook_total, cook_recent90) = stats.get(&id).copied().unwrap_or((0, 0));
         let can_edit = me_is_admin || created_by.as_deref() == Some(me_id);
         let recent_logs = logs_by_dish.get(&id).cloned().unwrap_or_default();
+        let image_path: Option<String> = r.get(3)?;
+        let mut photos = photos_by_dish.get(&id).cloned().unwrap_or_default();
+        for p in &mut photos {
+            if can_edit {
+                p.can_delete = true;
+            }
+        }
         Ok(DishItem {
             id,
             name: r.get(1)?,
             description: r.get(2)?,
-            image_path: r.get(3)?,
+            image_path,
+            photos,
             tags,
             status: r.get(5)?,
             category: r.get(6)?,
             subcategory: r.get(7)?,
             pinned: r.get::<_, i64>(8)? != 0,
+            menu_stage,
+            prep_kind: r.get(12)?,
+            recipe_md: r.get(13)?,
+            source_url: r.get(14)?,
+            promoted_by: r.get(15)?,
+            promoted_at: r.get(16)?,
             created_by,
             created_at,
             cook_total,
@@ -285,6 +373,19 @@ fn load_dishes_hydrated(
         rows
     };
 
+    if single_id.is_none() {
+        if let Some(stage) = stage_filter {
+            if stage == "formal" || stage == "prep" {
+                items.retain(|d| d.menu_stage == stage);
+            }
+        }
+        if let Some(pk) = prep_kind_filter {
+            if matches!(pk, "wishlist" | "learning" | "learned") {
+                items.retain(|d| d.prep_kind.as_deref() == Some(pk));
+            }
+        }
+    }
+
     items.sort_by(|a, b| {
         b.cook_total
             .cmp(&a.cook_total)
@@ -305,9 +406,29 @@ pub async fn get_menu(
     let settings = get_family_settings(&conn, &state.config.default_tz)?;
     let today = today_local(&settings.timezone);
     let include_archived = q.include_archived.as_deref() == Some("1");
+    let stage = match q.stage.as_deref().map(str::trim) {
+        Some("prep") => "prep",
+        Some("all") => "all",
+        _ => "formal",
+    };
+    let prep_kind = q
+        .prep_kind
+        .as_deref()
+        .map(str::trim)
+        .map(|s| if s == "wish" { "wishlist" } else { s })
+        .filter(|s| matches!(*s, "wishlist" | "learning" | "learned"));
 
     let categories = load_categories(&conn)?;
-    let dishes = load_dishes_hydrated(&conn, &me.id, me.is_admin, &today, include_archived, None)?;
+    let dishes = load_dishes_hydrated(
+        &conn,
+        &me.id,
+        me.is_admin,
+        &today,
+        include_archived,
+        None,
+        Some(stage),
+        prep_kind,
+    )?;
 
     let active_dishes: Vec<&DishItem> = dishes.iter().filter(|d| d.status == "active").collect();
     let everyday_fallback_all = !active_dishes
@@ -409,16 +530,20 @@ pub async fn get_menu(
 }
 
 #[derive(Default)]
-struct DishFormFields {
-    name: Option<String>,
-    description: Option<String>,
-    tags: Vec<String>,
-    tags_provided: bool,
-    category: Option<String>,
-    subcategory: Option<String>,
-    pinned: Option<bool>,
-    remove_image: bool,
-    image_bytes: Option<Vec<u8>>,
+pub struct DishFormFields {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub tags_provided: bool,
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
+    pub pinned: Option<bool>,
+    pub menu_stage: Option<String>,
+    pub prep_kind: Option<String>,
+    pub recipe_md: Option<String>,
+    pub source_url: Option<String>,
+    pub remove_image: bool,
+    pub image_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -430,7 +555,37 @@ struct DishJsonInput {
     category: Option<String>,
     subcategory: Option<String>,
     pinned: Option<bool>,
+    menu_stage: Option<String>,
+    prep_kind: Option<String>,
+    recipe_md: Option<String>,
+    source_url: Option<String>,
     remove_image: Option<bool>,
+    svg_image: Option<String>,
+    svg_content: Option<String>,
+    image_base64: Option<String>,
+}
+
+pub fn decode_inline_dish_image(
+    svg_image: Option<String>,
+    image_base64: Option<String>,
+) -> AppResult<Option<Vec<u8>>> {
+    if let Some(svg) = svg_image.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        return Ok(Some(svg.into_bytes()));
+    }
+    if let Some(b64) = image_base64
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        let stripped = b64
+            .split_once("base64,")
+            .map(|(_, rest)| rest)
+            .unwrap_or(&b64);
+        let bytes = BASE64_STD
+            .decode(stripped)
+            .map_err(|_| AppError::bad_request("BAD_IMAGE", "Invalid imageBase64 payload"))?;
+        return Ok(Some(bytes));
+    }
+    Ok(None)
 }
 
 fn parse_tags_from_str(raw: &str) -> Vec<String> {
@@ -506,6 +661,16 @@ async fn parse_dish_request(state: &Arc<AppState>, req: Request) -> AppResult<Di
                     let s = field.text().await?;
                     out.pinned = Some(s == "1" || s.eq_ignore_ascii_case("true") || s == "on");
                 }
+                "menuStage" => out.menu_stage = Some(field.text().await?),
+                "prepKind" => out.prep_kind = Some(field.text().await?),
+                "recipeMd" => out.recipe_md = Some(field.text().await?),
+                "sourceUrl" => out.source_url = Some(field.text().await?),
+                "svgImage" | "svgContent" => {
+                    let s = field.text().await?;
+                    if !s.trim().is_empty() {
+                        out.image_bytes = Some(s.into_bytes());
+                    }
+                }
                 "removeImage" => {
                     let s = field.text().await?;
                     out.remove_image = s == "1" || s.eq_ignore_ascii_case("true");
@@ -533,7 +698,15 @@ async fn parse_dish_request(state: &Arc<AppState>, req: Request) -> AppResult<Di
         out.category = parsed.category;
         out.subcategory = parsed.subcategory;
         out.pinned = parsed.pinned;
+        out.menu_stage = parsed.menu_stage;
+        out.prep_kind = parsed.prep_kind;
+        out.recipe_md = parsed.recipe_md;
+        out.source_url = parsed.source_url;
         out.remove_image = parsed.remove_image.unwrap_or(false);
+        out.image_bytes = decode_inline_dish_image(
+            parsed.svg_image.or(parsed.svg_content),
+            parsed.image_base64,
+        )?;
     }
     Ok(out)
 }
@@ -579,23 +752,49 @@ fn sanitize_category_pair(
     Ok((valid_cat, valid_sub))
 }
 
-pub async fn create_dish(
-    State(state): State<Arc<AppState>>,
-    ScopedAuth(principal): ScopedAuth,
-    req: Request,
-) -> AppResult<Response> {
-    principal.require_scope("write:dishes:create")?;
+fn normalize_menu_stage(raw: Option<&str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some("prep") => "prep",
+        _ => "formal",
+    }
+}
+
+fn normalize_prep_kind(stage: &str, raw: Option<&str>) -> Option<&'static str> {
+    if stage != "prep" {
+        return None;
+    }
+    match raw.map(str::trim) {
+        Some("learning") => Some("learning"),
+        Some("learned") => Some("learned"),
+        _ => Some("wishlist"),
+    }
+}
+
+fn clean_optional_url(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    let clean: String = trimmed.chars().take(500).collect();
+    if clean.starts_with("http://") || clean.starts_with("https://") {
+        Some(clean)
+    } else {
+        None
+    }
+}
+
+pub async fn create_dish_from_form(
+    state: &AppState,
+    principal: &AuthPrincipal,
+    form: DishFormFields,
+    idem_key: Option<&str>,
+    idem_path: &str,
+) -> AppResult<(DishItem, String)> {
+    let menu_stage = normalize_menu_stage(form.menu_stage.as_deref());
+    if menu_stage == "prep" {
+        principal.require_any_scope(&["write:prep_menu", "write:dishes:create"])?;
+    } else {
+        principal.require_scope("write:dishes:create")?;
+    }
     let me = &principal.user;
 
-    let idem_key = extract_idempotency_key(req.headers());
-    if let Some(ref key) = idem_key {
-        let conn = state.db.get()?;
-        if let Some((status_code, body)) = check_idempotency(&conn, key, &me.id)? {
-            return Ok(idempotent_json_response(status_code, body, true));
-        }
-    }
-
-    let form = parse_dish_request(&state, req).await?;
     let name: String = form
         .name
         .as_deref()
@@ -617,13 +816,21 @@ pub async fn create_dish(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(200).collect::<String>());
+    let recipe_md = form
+        .recipe_md
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(20_000).collect::<String>());
+    let source_url = clean_optional_url(form.source_url.as_deref());
+    let prep_kind = normalize_prep_kind(menu_stage, form.prep_kind.as_deref());
     let tags_json = serde_json::to_string(&form.tags)?;
     let pinned = i64::from(form.pinned.unwrap_or(false));
 
     let image_path = if let Some(raw) = form.image_bytes {
-        let webp = process_standard_image(&raw)?;
-        let fname = format!("{}.webp", Uuid::new_v4());
-        Some(put_file(&state, "dishes", &fname, webp, "image/webp").await?)
+        let processed = process_dish_or_svg_image(&raw)?;
+        let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
+        Some(put_file(state, "dishes", &fname, processed.bytes, processed.content_type).await?)
     } else {
         None
     };
@@ -639,12 +846,37 @@ pub async fn create_dish(
         let today = today_local(&settings.timezone);
 
         conn.execute(
-            "INSERT INTO dishes (id, name, description, image_path, tags, status, category, subcategory, pinned, created_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?9, ?10)",
-            params![id, name, description, image_path, tags_json, cat, subcat, pinned, me.id, now],
+            "INSERT INTO dishes
+             (id, name, description, image_path, tags, status, category, subcategory, pinned,
+              created_by, created_at, menu_stage, prep_kind, recipe_md, source_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                id,
+                name,
+                description,
+                image_path,
+                tags_json,
+                cat,
+                subcat,
+                pinned,
+                me.id,
+                now,
+                menu_stage,
+                prep_kind,
+                recipe_md,
+                source_url
+            ],
         )?;
 
-        let dish = load_dishes_hydrated(&conn, &me.id, me.is_admin, &today, true, Some(&id))?
+        if let Some(ref img_p) = image_path {
+            conn.execute(
+                "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by, created_at)
+                 VALUES (?1, ?2, ?3, NULL, NULL, 1, 0, ?4, ?5)",
+                params![Uuid::new_v4().to_string(), id, img_p, me.id, now],
+            )?;
+        }
+
+        let dish = load_dishes_hydrated(&conn, &me.id, me.is_admin, &today, true, Some(&id), None, None)?
             .into_iter()
             .next()
             .ok_or_else(|| AppError::internal("Created dish not found"))?;
@@ -652,34 +884,59 @@ pub async fn create_dish(
 
         record_audit_log(
             &conn,
-            &principal,
-            "dish.create",
+            principal,
+            if menu_stage == "prep" {
+                "prep_dish.create"
+            } else {
+                "dish.create"
+            },
             "dish",
             Some(&dish.id),
-            &format!("新增菜品 {}", dish.name),
+            &format!(
+                "{} {}",
+                if menu_stage == "prep" {
+                    "新增预备菜品"
+                } else {
+                    "新增菜品"
+                },
+                dish.name
+            ),
         );
-        if let Some(ref key) = idem_key {
-            save_idempotency(
-                &conn,
-                key,
-                &principal,
-                "POST",
-                "/api/v1/dishes",
-                201,
-                &body_str,
-            )?;
+        if let Some(key) = idem_key {
+            save_idempotency(&conn, key, principal, "POST", idem_path, 201, &body_str)?;
         }
 
         Ok((dish, body_str))
     })();
 
-    let (_dish, body_str) = match dish_res {
-        Ok(v) => v,
+    match dish_res {
+        Ok(v) => Ok(v),
         Err(e) => {
-            remove_file(&state, image_path.as_deref()).await;
-            return Err(e);
+            remove_file(state, image_path.as_deref()).await;
+            Err(e)
         }
-    };
+    }
+}
+
+pub async fn create_dish(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    req: Request,
+) -> AppResult<Response> {
+    let me = &principal.user;
+
+    let idem_key = extract_idempotency_key(req.headers());
+    if let Some(ref key) = idem_key {
+        let conn = state.db.get()?;
+        if let Some((status_code, body)) = check_idempotency(&conn, key, &me.id)? {
+            return Ok(idempotent_json_response(status_code, body, true));
+        }
+    }
+
+    let form = parse_dish_request(&state, req).await?;
+    let (_dish, body_str) =
+        create_dish_from_form(&state, &principal, form, idem_key.as_deref(), "/api/v1/dishes")
+            .await?;
 
     Ok(idempotent_json_response(201, body_str, false))
 }
@@ -693,6 +950,10 @@ pub struct BatchDishEntry {
     pub category: Option<String>,
     pub subcategory: Option<String>,
     pub pinned: Option<bool>,
+    pub menu_stage: Option<String>,
+    pub prep_kind: Option<String>,
+    pub recipe_md: Option<String>,
+    pub source_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -755,6 +1016,15 @@ pub fn batch_create_dishes_core(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(200).collect::<String>());
+        let recipe_md = entry
+            .recipe_md
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(20_000).collect::<String>());
+        let source_url = clean_optional_url(entry.source_url.as_deref());
+        let menu_stage = normalize_menu_stage(entry.menu_stage.as_deref());
+        let prep_kind = normalize_prep_kind(menu_stage, entry.prep_kind.as_deref());
         let tags = entry
             .tags
             .as_ref()
@@ -767,9 +1037,25 @@ pub fn batch_create_dishes_core(
         let id = Uuid::new_v4().to_string();
 
         tx.execute(
-            "INSERT INTO dishes (id, name, description, image_path, tags, status, category, subcategory, pinned, created_by, created_at)
-             VALUES (?1, ?2, ?3, NULL, ?4, 'active', ?5, ?6, ?7, ?8, ?9)",
-            params![id, name, desc, tags_json, cat, subcat, pinned, user_id, now],
+            "INSERT INTO dishes
+             (id, name, description, image_path, tags, status, category, subcategory, pinned,
+              created_by, created_at, menu_stage, prep_kind, recipe_md, source_url)
+             VALUES (?1, ?2, ?3, NULL, ?4, 'active', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                id,
+                name,
+                desc,
+                tags_json,
+                cat,
+                subcat,
+                pinned,
+                user_id,
+                now,
+                menu_stage,
+                prep_kind,
+                recipe_md,
+                source_url
+            ],
         )?;
         ids.push(id);
         created += 1;
@@ -789,7 +1075,16 @@ pub async fn batch_create_dishes(
     headers: HeaderMap,
     Json(input): Json<BatchDishesInput>,
 ) -> AppResult<Response> {
-    principal.require_scope("write:dishes:create")?;
+    let all_prep = !input.dishes.is_empty()
+        && input
+            .dishes
+            .iter()
+            .all(|d| normalize_menu_stage(d.menu_stage.as_deref()) == "prep");
+    if all_prep {
+        principal.require_any_scope(&["write:prep_menu", "write:dishes:create"])?;
+    } else {
+        principal.require_scope("write:dishes:create")?;
+    }
     let me = &principal.user;
     let mut conn = state.db.get()?;
 
@@ -809,7 +1104,10 @@ pub async fn batch_create_dishes(
         "dish.batch_create",
         "dish",
         result.ids.first().map(String::as_str),
-        &format!("批量导入菜品: 新增 {} 道, 跳过 {} 道", result.created, result.skipped),
+        &format!(
+            "批量导入菜品: 新增 {} 道, 跳过 {} 道",
+            result.created, result.skipped
+        ),
     );
     if let Some(ref key) = idem_key {
         save_idempotency(
@@ -826,55 +1124,132 @@ pub async fn batch_create_dishes(
     Ok(idempotent_json_response(200, body_str, false))
 }
 
-pub async fn update_dish(
-    State(state): State<Arc<AppState>>,
-    ScopedAuth(principal): ScopedAuth,
-    Path(id): Path<String>,
-    req: Request,
-) -> AppResult<Json<serde_json::Value>> {
-    principal.require_scope("write:dishes:edit")?;
+pub async fn update_dish_from_form(
+    state: &AppState,
+    principal: &AuthPrincipal,
+    id: &str,
+    form: DishFormFields,
+) -> AppResult<DishItem> {
     let me = &principal.user;
-    let form = parse_dish_request(&state, req).await?;
 
-    let (old_owner, old_image, old_name, old_desc, old_tags, old_cat, old_sub, old_pinned) = {
+    let existing = {
         let conn = state.db.get()?;
-        let row: Option<(
-            Option<String>,
-            Option<String>,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            i64,
-        )> = conn
-            .query_row(
-                "SELECT created_by, image_path, name, description, tags, category, subcategory, pinned
-                 FROM dishes WHERE id = ?1",
-                params![id],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                        r.get(7)?,
-                    ))
-                },
-            )
-            .optional()?;
-        row.ok_or_else(|| AppError::not_found("DISH_NOT_FOUND", "Dish not found"))?
+        conn.query_row(
+            "SELECT created_by, image_path, name, description, tags, category, subcategory, pinned,
+                    menu_stage, prep_kind, recipe_md, source_url
+             FROM dishes WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, Option<String>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or_else(|| AppError::not_found("DISH_NOT_FOUND", "Dish not found"))?
     };
 
-    if !me.is_admin && old_owner.as_deref() != Some(me.id.as_str()) {
-        return Err(AppError::forbidden(
-            "FORBIDDEN",
-            "Only creator or admin can edit this dish",
-        ));
+    let (
+        old_owner,
+        old_image,
+        old_name,
+        old_desc,
+        old_tags,
+        old_cat,
+        old_sub,
+        old_pinned,
+        old_stage,
+        old_prep_kind,
+        old_recipe_md,
+        old_source_url,
+    ) = existing;
+
+    if old_stage == "prep" {
+        // Promotion from prep -> formal is strictly admin-only via /promote!
+        if form
+            .menu_stage
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| s == "formal")
+        {
+            return Err(AppError::forbidden(
+                "PROMOTION_ADMIN_ONLY",
+                "Only an admin can promote a prep dish to the formal menu via /api/v1/dishes/{id}/promote",
+            ));
+        }
+
+        if principal.is_token() {
+            if principal.has_scope("write:prep_menu") {
+                // Full CRUD on prep dishes regardless of creator!
+            } else {
+                principal.require_scope("write:dishes:edit")?;
+                if !me.is_admin && old_owner.as_deref() != Some(me.id.as_str()) {
+                    return Err(AppError::forbidden(
+                        "FORBIDDEN",
+                        "Only creator or admin can edit this dish",
+                    ));
+                }
+            }
+        } else if !me.is_admin && old_owner.as_deref() != Some(me.id.as_str()) {
+            return Err(AppError::forbidden(
+                "FORBIDDEN",
+                "Only creator or admin can edit this dish",
+            ));
+        }
+    } else {
+        // Formal dish: keep strict original scope + owner/admin boundary
+        principal.require_scope("write:dishes:edit")?;
+        if !me.is_admin && old_owner.as_deref() != Some(me.id.as_str()) {
+            return Err(AppError::forbidden(
+                "FORBIDDEN",
+                "Only creator or admin can edit this dish",
+            ));
+        }
+        if form
+            .menu_stage
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| s == "prep")
+            && !me.is_admin
+        {
+            return Err(AppError::forbidden(
+                "FORBIDDEN",
+                "Only an admin can demote a formal dish to prep menu",
+            ));
+        }
     }
+
+    let next_stage = if old_stage == "formal"
+        && me.is_admin
+        && principal.is_session()
+        && form.menu_stage.as_deref().map(str::trim) == Some("prep")
+    {
+        "prep".to_string()
+    } else {
+        old_stage.clone()
+    };
+
+    let next_prep_kind: Option<String> = if next_stage == "prep" {
+        match form.prep_kind.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some("learning") => Some("learning".to_string()),
+            Some("learned") => Some("learned".to_string()),
+            Some("wishlist") | Some("wish") => Some("wishlist".to_string()),
+            _ => old_prep_kind.or_else(|| Some("wishlist".to_string())),
+        }
+    } else {
+        None
+    };
 
     let name: String = match form.name {
         Some(raw) => {
@@ -902,6 +1277,23 @@ pub async fn update_dish(
         None => old_desc,
     };
 
+    let recipe_md = match form.recipe_md {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(20_000).collect::<String>())
+            }
+        }
+        None => old_recipe_md,
+    };
+
+    let source_url = match form.source_url {
+        Some(ref raw) => clean_optional_url(Some(raw.as_str())),
+        None => old_source_url,
+    };
+
     let tags_json = if form.tags_provided {
         serde_json::to_string(&form.tags)?
     } else {
@@ -912,9 +1304,10 @@ pub async fn update_dish(
     let mut new_image = old_image.clone();
     let mut replace_old = false;
     if let Some(raw_img) = form.image_bytes {
-        let webp = process_standard_image(&raw_img)?;
-        let fname = format!("{}.webp", Uuid::new_v4());
-        let saved = put_file(&state, "dishes", &fname, webp, "image/webp").await?;
+        let processed = process_dish_or_svg_image(&raw_img)?;
+        let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
+        let saved =
+            put_file(state, "dishes", &fname, processed.bytes, processed.content_type).await?;
         new_image = Some(saved);
         replace_old = true;
     } else if form.remove_image {
@@ -922,8 +1315,9 @@ pub async fn update_dish(
         replace_old = true;
     }
 
+    let mut extra_removed_files: Vec<String> = Vec::new();
     let dish = {
-        let conn = state.db.get()?;
+        let mut conn = state.db.get()?;
         let cat_input = form.category.as_deref().or(old_cat.as_deref());
         let sub_input = if form.category.is_some() || form.subcategory.is_some() {
             form.subcategory.as_deref()
@@ -932,23 +1326,96 @@ pub async fn update_dish(
         };
         let (cat, subcat) = sanitize_category_pair(&conn, cat_input, sub_input)?;
 
-        conn.execute(
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE dishes
-             SET name = ?1, description = ?2, image_path = ?3, tags = ?4, category = ?5, subcategory = ?6, pinned = ?7
-             WHERE id = ?8",
-            params![name, description, new_image, tags_json, cat, subcat, pinned, id],
+             SET name = ?1, description = ?2, image_path = ?3, tags = ?4, category = ?5,
+                 subcategory = ?6, pinned = ?7, menu_stage = ?8, prep_kind = ?9,
+                 recipe_md = ?10, source_url = ?11
+             WHERE id = ?12",
+            params![
+                name,
+                description,
+                new_image,
+                tags_json,
+                cat,
+                subcat,
+                pinned,
+                next_stage,
+                next_prep_kind,
+                recipe_md,
+                source_url,
+                id
+            ],
         )?;
+
+        if replace_old {
+            if let Some(ref img_p) = new_image {
+                // Replace current cover row or insert new cover row while keeping other gallery photos intact
+                let cur_cover: Option<(String, String, Option<String>)> = tx
+                    .query_row(
+                        "SELECT id, image_path, media_asset_id FROM dish_photos
+                         WHERE dish_id = ?1 AND is_cover = 1
+                         ORDER BY sort ASC, created_at ASC LIMIT 1",
+                        params![id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((cid, cpath, cmedia)) = cur_cover {
+                    tx.execute(
+                        "UPDATE dish_photos SET image_path = ?1, thumb_path = NULL, media_asset_id = NULL WHERE id = ?2",
+                        params![img_p, cid],
+                    )?;
+                    if cmedia.is_none() && old_image.as_deref() != Some(cpath.as_str()) {
+                        extra_removed_files.push(cpath);
+                    }
+                } else {
+                    tx.execute(
+                        "UPDATE dish_photos SET is_cover = 0 WHERE dish_id = ?1",
+                        params![id],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by, created_at)
+                         VALUES (?1, ?2, ?3, NULL, NULL, 1, 0, ?4, ?5)",
+                        params![Uuid::new_v4().to_string(), id, img_p, me.id, now_sec()],
+                    )?;
+                }
+            } else {
+                // removeImage=true: delete current cover row and auto-promote next photo if any
+                let cur_cover: Option<(String, String, Option<String>)> = tx
+                    .query_row(
+                        "SELECT id, image_path, media_asset_id FROM dish_photos
+                         WHERE dish_id = ?1 AND is_cover = 1
+                         ORDER BY sort ASC, created_at ASC LIMIT 1",
+                        params![id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((cid, cpath, cmedia)) = cur_cover {
+                    tx.execute("DELETE FROM dish_photos WHERE id = ?1", params![cid])?;
+                    if cmedia.is_none() && old_image.as_deref() != Some(cpath.as_str()) {
+                        extra_removed_files.push(cpath);
+                    }
+                }
+                let _ = sync_dish_cover_path(&tx, id)?;
+            }
+        }
+        tx.commit()?;
 
         let settings = get_family_settings(&conn, &state.config.default_tz)?;
         let today = today_local(&settings.timezone);
-        let dish = load_dishes_hydrated(&conn, &me.id, me.is_admin, &today, true, Some(&id))?
+        let dish = load_dishes_hydrated(&conn, &me.id, me.is_admin, &today, true, Some(id), None, None)?
             .into_iter()
             .next()
             .ok_or_else(|| AppError::not_found("DISH_NOT_FOUND", "Dish not found"))?;
         record_audit_log(
             &conn,
-            &principal,
-            "dish.update",
+            principal,
+            if next_stage == "prep" {
+                "prep_dish.update"
+            } else {
+                "dish.update"
+            },
             "dish",
             Some(&dish.id),
             &format!("编辑菜品 {}", dish.name),
@@ -957,8 +1424,98 @@ pub async fn update_dish(
     };
 
     if replace_old && old_image != new_image {
-        remove_file(&state, old_image.as_deref()).await;
+        // Avoid deleting a file still referenced by another dish_photo or media_asset
+        let still_ref: bool = state
+            .db
+            .get()
+            .ok()
+            .and_then(|c| {
+                old_image.as_deref().and_then(|p| {
+                    c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM media_assets WHERE image_path = ?1)
+                            OR EXISTS(SELECT 1 FROM dish_photos WHERE image_path = ?1)",
+                        params![p],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                })
+            })
+            .unwrap_or(false);
+        if !still_ref {
+            remove_file(state, old_image.as_deref()).await;
+        }
     }
+    for p in extra_removed_files {
+        remove_file(state, Some(&p)).await;
+    }
+
+    Ok(dish)
+}
+
+pub async fn update_dish(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    Path(id): Path<String>,
+    req: Request,
+) -> AppResult<Json<serde_json::Value>> {
+    let form = parse_dish_request(&state, req).await?;
+    let dish = update_dish_from_form(&state, &principal, &id, form).await?;
+    Ok(Json(serde_json::json!({ "dish": dish })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PromoteDishInput {
+    pub category: Option<String>,
+    pub subcategory: Option<String>,
+    pub pinned: Option<bool>,
+}
+
+/// Strictly admin browser session only (`SessionAdmin` blocks all API Bearer tokens with `403 SESSION_REQUIRED`).
+pub async fn promote_dish(
+    State(state): State<Arc<AppState>>,
+    SessionAdmin(admin): SessionAdmin,
+    Path(id): Path<String>,
+    body: Option<Json<PromoteDishInput>>,
+) -> AppResult<Json<serde_json::Value>> {
+    let input = body.map(|Json(v)| v).unwrap_or_default();
+    let conn = state.db.get()?;
+    let cur: Option<(String, Option<String>, Option<String>, i64)> = conn
+        .query_row(
+            "SELECT menu_stage, category, subcategory, pinned FROM dishes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((_stage, old_cat, old_sub, old_pinned)) = cur else {
+        return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
+    };
+
+    let cat_in = input.category.as_deref().or(old_cat.as_deref());
+    let sub_in = if input.category.is_some() || input.subcategory.is_some() {
+        input.subcategory.as_deref()
+    } else {
+        old_sub.as_deref()
+    };
+    let (cat, subcat) = sanitize_category_pair(&conn, cat_in, sub_in)?;
+    let pinned = input.pinned.map(i64::from).unwrap_or(old_pinned);
+    let now = now_sec();
+
+    conn.execute(
+        "UPDATE dishes
+         SET menu_stage = 'formal', prep_kind = NULL, status = 'active',
+             category = ?1, subcategory = ?2, pinned = ?3,
+             promoted_by = ?4, promoted_at = ?5
+         WHERE id = ?6",
+        params![cat, subcat, pinned, admin.id, now, id],
+    )?;
+
+    let settings = get_family_settings(&conn, &state.config.default_tz)?;
+    let today = today_local(&settings.timezone);
+    let dish = load_dishes_hydrated(&conn, &admin.id, true, &today, true, Some(&id), None, None)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::not_found("DISH_NOT_FOUND", "Dish not found"))?;
 
     Ok(Json(serde_json::json!({ "dish": dish })))
 }
@@ -975,7 +1532,6 @@ pub async fn set_dish_status(
     Path(id): Path<String>,
     Json(input): Json<DishStatusInput>,
 ) -> AppResult<Json<serde_json::Value>> {
-    principal.require_scope("write:dishes:edit")?;
     let me = &principal.user;
     if !matches!(input.status.as_str(), "active" | "archived") {
         return Err(AppError::bad_request(
@@ -984,20 +1540,29 @@ pub async fn set_dish_status(
         ));
     }
     let conn = state.db.get()?;
-    let owner: Option<Option<String>> = conn
-        .query_row("SELECT created_by FROM dishes WHERE id = ?1", params![id], |r| {
-            r.get(0)
-        })
+    let row: Option<(Option<String>, String)> = conn
+        .query_row(
+            "SELECT created_by, menu_stage FROM dishes WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?;
-    let Some(owner) = owner else {
+    let Some((owner, stage)) = row else {
         return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
     };
-    if !me.is_admin && owner.as_deref() != Some(me.id.as_str()) {
-        return Err(AppError::forbidden(
-            "FORBIDDEN",
-            "Only creator or admin can change dish status",
-        ));
+
+    let prep_token_override =
+        stage == "prep" && principal.is_token() && principal.has_scope("write:prep_menu");
+    if !prep_token_override {
+        principal.require_scope("write:dishes:edit")?;
+        if !me.is_admin && owner.as_deref() != Some(me.id.as_str()) {
+            return Err(AppError::forbidden(
+                "FORBIDDEN",
+                "Only creator or admin can change dish status",
+            ));
+        }
     }
+
     conn.execute(
         "UPDATE dishes SET status = ?1 WHERE id = ?2",
         params![input.status, id],
@@ -1013,24 +1578,36 @@ pub async fn set_dish_status(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-pub async fn delete_dish(
-    State(state): State<Arc<AppState>>,
-    ScopedAuth(principal): ScopedAuth,
-    Path(id): Path<String>,
-) -> AppResult<Json<serde_json::Value>> {
+pub async fn delete_dish_by_id(
+    state: &AppState,
+    principal: &AuthPrincipal,
+    id: &str,
+    prep_only_guard: bool,
+) -> AppResult<()> {
     let (dish_img, poster_paths) = {
         let conn = state.db.get()?;
-        let row: Option<(Option<String>, Option<String>, i64)> = conn
+        let row: Option<(Option<String>, Option<String>, i64, String)> = conn
             .query_row(
-                "SELECT created_by, image_path, created_at FROM dishes WHERE id = ?1",
+                "SELECT created_by, image_path, created_at, menu_stage FROM dishes WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((owner, img, created_at)) = row else {
+        let Some((owner, img, created_at, stage)) = row else {
             return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
         };
-        principal.require_delete_permission(owner.as_deref(), created_at, "dish")?;
+        if prep_only_guard && stage != "prep" {
+            return Err(AppError::forbidden(
+                "NOT_PREP_DISH",
+                "This operation only applies to prep menu dishes",
+            ));
+        }
+
+        let prep_token_override =
+            stage == "prep" && principal.is_token() && principal.has_scope("write:prep_menu");
+        if !prep_token_override {
+            principal.require_delete_permission(owner.as_deref(), created_at, "dish")?;
+        }
 
         let posters: Vec<String> = {
             let mut stmt = conn.prepare(
@@ -1042,24 +1619,593 @@ pub async fn delete_dish(
             rows
         };
 
+        // Collect all standalone dish_photos files (excluding shared media_assets) before CASCADE delete
+        let gallery_files: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT image_path, thumb_path FROM dish_photos WHERE dish_id = ?1 AND media_asset_id IS NULL",
+            )?;
+            let rows = stmt
+                .query_map(params![id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out = Vec::new();
+            for (ip, tp) in rows {
+                out.push(ip);
+                if let Some(t) = tp {
+                    out.push(t);
+                }
+            }
+            out
+        };
+
+        let dish_img_is_media_asset: bool = img
+            .as_deref()
+            .and_then(|p| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM media_assets WHERE image_path = ?1)",
+                    params![p],
+                    |r| r.get(0),
+                )
+                .ok()
+            })
+            .unwrap_or(false);
+
         conn.execute("DELETE FROM dishes WHERE id = ?1", params![id])?;
         record_audit_log(
             &conn,
-            &principal,
-            "dish.delete",
+            principal,
+            if stage == "prep" {
+                "prep_dish.delete"
+            } else {
+                "dish.delete"
+            },
             "dish",
-            Some(&id),
-            "删除菜品",
+            Some(id),
+            if stage == "prep" {
+                "删除预备菜品"
+            } else {
+                "删除菜品"
+            },
         );
-        (img, posters)
+        let safe_img = if dish_img_is_media_asset { None } else { img };
+        let mut all_files = posters;
+        all_files.extend(gallery_files);
+        (safe_img, all_files)
     };
 
-    remove_file(&state, dish_img.as_deref()).await;
+    let mut seen_remove = HashSet::new();
+    if let Some(ref p) = dish_img {
+        if seen_remove.insert(p.clone()) {
+            remove_file(state, Some(p)).await;
+        }
+    }
     for p in poster_paths {
-        remove_file(&state, Some(&p)).await;
+        if seen_remove.insert(p.clone()) {
+            remove_file(state, Some(&p)).await;
+        }
+    }
+    Ok(())
+}
+
+pub async fn delete_dish(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    delete_dish_by_id(&state, &principal, &id, false).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ── Multi-Photo Dish Gallery (`dish_photos`) ──
+
+const MAX_PHOTOS_PER_DISH: i64 = 30;
+
+/// Synchronize `dish_photos.is_cover` and `dishes.image_path` so there is always at most one
+/// cover photo and `dishes.image_path` matches the cover photo (or `NULL` when empty).
+/// Returns `(cover_photo_id, cover_image_path)`.
+pub fn sync_dish_cover_path(
+    conn: &Connection,
+    dish_id: &str,
+) -> AppResult<(Option<String>, Option<String>)> {
+    let rows: Vec<(String, String, i64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, image_path, is_cover FROM dish_photos
+             WHERE dish_id = ?1
+             ORDER BY is_cover DESC, sort ASC, created_at ASC",
+        )?;
+        let iter = stmt
+            .query_map(params![dish_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        iter
+    };
+
+    let Some((cover_id, cover_path, was_cover)) = rows.into_iter().next() else {
+        conn.execute(
+            "UPDATE dishes SET image_path = NULL WHERE id = ?1",
+            params![dish_id],
+        )?;
+        return Ok((None, None));
+    };
+
+    if was_cover == 0 {
+        conn.execute(
+            "UPDATE dish_photos SET is_cover = CASE WHEN id = ?1 THEN 1 ELSE 0 END WHERE dish_id = ?2",
+            params![cover_id, dish_id],
+        )?;
+    }
+    conn.execute(
+        "UPDATE dishes SET image_path = ?1 WHERE id = ?2",
+        params![cover_path, dish_id],
+    )?;
+    Ok((Some(cover_id), Some(cover_path)))
+}
+
+fn require_dish_gallery_edit_permission(
+    principal: &AuthPrincipal,
+    dish_owner: Option<&str>,
+    dish_stage: &str,
+) -> AppResult<()> {
+    let me = &principal.user;
+    if dish_stage == "prep" && principal.is_token() && principal.has_scope("write:prep_menu") {
+        return Ok(());
+    }
+    principal.require_scope("write:dishes:edit")?;
+    if !me.is_admin && dish_owner != Some(me.id.as_str()) {
+        return Err(AppError::forbidden(
+            "FORBIDDEN",
+            "Only creator or admin can manage photos of this dish",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct AddDishPhotoParsed {
+    image_bytes: Option<Vec<u8>>,
+    media_asset_id: Option<String>,
+    is_cover: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddDishPhotoJson {
+    svg_image: Option<String>,
+    svg_content: Option<String>,
+    image_base64: Option<String>,
+    media_asset_id: Option<String>,
+    is_cover: Option<bool>,
+}
+
+async fn parse_add_dish_photo_request(
+    state: &Arc<AppState>,
+    req: Request,
+) -> AppResult<AddDishPhotoParsed> {
+    let ct = req
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let mut out = AddDishPhotoParsed::default();
+    if ct.starts_with("multipart/form-data") {
+        let mut mp = Multipart::from_request(req, state)
+            .await
+            .map_err(|_| AppError::bad_request("BAD_MULTIPART", "Invalid multipart payload"))?;
+        while let Some(field) = mp.next_field().await? {
+            let fname = field.name().unwrap_or("").to_string();
+            match fname.as_str() {
+                "mediaAssetId" => {
+                    let s = field.text().await?;
+                    if !s.trim().is_empty() {
+                        out.media_asset_id = Some(s.trim().to_string());
+                    }
+                }
+                "isCover" => {
+                    let s = field.text().await?;
+                    out.is_cover = Some(s == "1" || s.eq_ignore_ascii_case("true") || s == "on");
+                }
+                "svgImage" | "svgContent" => {
+                    let s = field.text().await?;
+                    if !s.trim().is_empty() {
+                        out.image_bytes = Some(s.into_bytes());
+                    }
+                }
+                "image" | "file" | "photo" => {
+                    let b = field.bytes().await?;
+                    if !b.is_empty() {
+                        out.image_bytes = Some(b.to_vec());
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        let bytes = Bytes::from_request(req, state)
+            .await
+            .map_err(|_| AppError::bad_request("INVALID_BODY", "Failed to read request body"))?;
+        let parsed: AddDishPhotoJson = serde_json::from_slice(&bytes)?;
+        out.media_asset_id = parsed
+            .media_asset_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        out.is_cover = parsed.is_cover;
+        out.image_bytes = decode_inline_dish_image(
+            parsed.svg_image.or(parsed.svg_content),
+            parsed.image_base64,
+        )?;
+    }
+    Ok(out)
+}
+
+pub async fn add_dish_photo(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    Path(dish_id): Path<String>,
+    req: Request,
+) -> AppResult<Response> {
+    let me = &principal.user;
+    let idem_key = extract_idempotency_key(req.headers());
+    if let Some(ref key) = idem_key {
+        let conn = state.db.get()?;
+        if let Some((status_code, body)) = check_idempotency(&conn, key, &me.id)? {
+            return Ok(idempotent_json_response(status_code, body, true));
+        }
     }
 
-    Ok(Json(serde_json::json!({ "ok": true })))
+    let (dish_owner, dish_stage, existing_count) = {
+        let conn = state.db.get()?;
+        let row: Option<(Option<String>, String)> = conn
+            .query_row(
+                "SELECT created_by, menu_stage FROM dishes WHERE id = ?1",
+                params![dish_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((owner, stage)) = row else {
+            return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
+        };
+        require_dish_gallery_edit_permission(&principal, owner.as_deref(), &stage)?;
+
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM dish_photos WHERE dish_id = ?1",
+            params![dish_id],
+            |r| r.get(0),
+        )?;
+        if count >= MAX_PHOTOS_PER_DISH {
+            return Err(AppError::bad_request(
+                "PHOTO_LIMIT_REACHED",
+                "Maximum 30 photos per dish",
+            ));
+        }
+        (owner, stage, count)
+    };
+    let _ = dish_owner;
+
+    let parsed = parse_add_dish_photo_request(&state, req).await?;
+
+    let mut uploaded_new_file: Option<String> = None;
+    let (image_path, thumb_path, media_asset_id, live_video_path, live_video_mime) =
+        if let Some(ref maid) = parsed.media_asset_id {
+            let conn = state.db.get()?;
+            let row: Option<(String, String, Option<String>, Option<String>)> = conn
+                .query_row(
+                    "SELECT image_path, thumb_path, live_video_path, live_video_mime
+                     FROM media_assets WHERE id = ?1",
+                    params![maid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            let Some((ip, tp, lv, lvm)) = row else {
+                return Err(AppError::not_found(
+                    "MEDIA_NOT_FOUND",
+                    "Media asset not found",
+                ));
+            };
+            (ip, Some(tp), Some(maid.clone()), lv, lvm)
+        } else if let Some(raw) = parsed.image_bytes {
+            let processed = process_dish_or_svg_image(&raw)?;
+            let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
+            let saved =
+                put_file(&state, "dishes", &fname, processed.bytes, processed.content_type).await?;
+            uploaded_new_file = Some(saved.clone());
+            (saved, None, None, None, None)
+        } else {
+            return Err(AppError::bad_request(
+                "MISSING_FILE",
+                "Provide image file, svgImage, imageBase64, or mediaAssetId",
+            ));
+        };
+
+    let make_cover = parsed.is_cover.unwrap_or(existing_count == 0) || existing_count == 0;
+    let photo_id = Uuid::new_v4().to_string();
+    let now = now_sec();
+
+    let res: AppResult<String> = (|| {
+        let mut conn = state.db.get()?;
+        let tx = conn.transaction()?;
+        let max_sort: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(sort), -1) FROM dish_photos WHERE dish_id = ?1",
+            params![dish_id],
+            |r| r.get(0),
+        )?;
+        let next_sort = max_sort + 1;
+        if make_cover {
+            tx.execute(
+                "UPDATE dish_photos SET is_cover = 0 WHERE dish_id = ?1",
+                params![dish_id],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO dish_photos
+             (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                photo_id,
+                dish_id,
+                image_path,
+                thumb_path,
+                media_asset_id,
+                i64::from(make_cover),
+                next_sort,
+                me.id,
+                now
+            ],
+        )?;
+        let (_cover_id, cover_image_path) = sync_dish_cover_path(&tx, &dish_id)?;
+        let settings = get_family_settings(&tx, &state.config.default_tz)?;
+        let today = today_local(&settings.timezone);
+        let dish = load_dishes_hydrated(
+            &tx,
+            &me.id,
+            me.is_admin,
+            &today,
+            true,
+            Some(&dish_id),
+            None,
+            None,
+        )?
+        .into_iter()
+        .next();
+        let photo = DishPhotoItem {
+            id: photo_id.clone(),
+            dish_id: dish_id.clone(),
+            image_path: image_path.clone(),
+            thumb_path: thumb_path.clone(),
+            media_asset_id: media_asset_id.clone(),
+            live_video_path,
+            live_video_mime,
+            is_cover: make_cover,
+            sort: next_sort,
+            created_by: Some(me.id.clone()),
+            created_at: now,
+            can_delete: true,
+        };
+        let body_str = serde_json::to_string(&serde_json::json!({
+            "photo": photo,
+            "coverImagePath": cover_image_path,
+            "dish": dish
+        }))?;
+        record_audit_log(
+            &tx,
+            &principal,
+            if dish_stage == "prep" {
+                "prep_dish.photo.add"
+            } else {
+                "dish.photo.add"
+            },
+            "dish_photo",
+            Some(&photo_id),
+            &format!("添加菜品照片 (dish={dish_id})"),
+        );
+        if let Some(ref key) = idem_key {
+            save_idempotency(
+                &tx,
+                key,
+                &principal,
+                "POST",
+                &format!("/api/v1/dishes/{dish_id}/photos"),
+                201,
+                &body_str,
+            )?;
+        }
+        tx.commit()?;
+        Ok(body_str)
+    })();
+
+    let body_str = match res {
+        Ok(s) => s,
+        Err(e) => {
+            if let Some(ref p) = uploaded_new_file {
+                remove_file(&state, Some(p)).await;
+            }
+            return Err(e);
+        }
+    };
+
+    Ok(idempotent_json_response(201, body_str, false))
+}
+
+pub async fn set_dish_photo_cover(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    Path((dish_id, photo_id)): Path<(String, String)>,
+) -> AppResult<Json<serde_json::Value>> {
+    let mut conn = state.db.get()?;
+    let dish_row: Option<(Option<String>, String)> = conn
+        .query_row(
+            "SELECT created_by, menu_stage FROM dishes WHERE id = ?1",
+            params![dish_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((dish_owner, dish_stage)) = dish_row else {
+        return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
+    };
+    require_dish_gallery_edit_permission(&principal, dish_owner.as_deref(), &dish_stage)?;
+
+    let photo_path: Option<String> = conn
+        .query_row(
+            "SELECT image_path FROM dish_photos WHERE id = ?1 AND dish_id = ?2",
+            params![photo_id, dish_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(cover_image_path) = photo_path else {
+        return Err(AppError::not_found(
+            "PHOTO_NOT_FOUND",
+            "Dish photo not found",
+        ));
+    };
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE dish_photos SET is_cover = CASE WHEN id = ?1 THEN 1 ELSE 0 END WHERE dish_id = ?2",
+        params![photo_id, dish_id],
+    )?;
+    tx.execute(
+        "UPDATE dishes SET image_path = ?1 WHERE id = ?2",
+        params![cover_image_path, dish_id],
+    )?;
+    record_audit_log(
+        &tx,
+        &principal,
+        if dish_stage == "prep" {
+            "prep_dish.photo.cover"
+        } else {
+            "dish.photo.cover"
+        },
+        "dish_photo",
+        Some(&photo_id),
+        &format!("切换菜品主图 (dish={dish_id})"),
+    );
+    tx.commit()?;
+
+    let settings = get_family_settings(&conn, &state.config.default_tz)?;
+    let today = today_local(&settings.timezone);
+    let dish = load_dishes_hydrated(
+        &conn,
+        &principal.user.id,
+        principal.user.is_admin,
+        &today,
+        true,
+        Some(&dish_id),
+        None,
+        None,
+    )?
+    .into_iter()
+    .next();
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "coverPhotoId": photo_id,
+        "coverImagePath": cover_image_path,
+        "dish": dish
+    })))
+}
+
+pub async fn delete_dish_photo(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    Path((dish_id, photo_id)): Path<(String, String)>,
+) -> AppResult<Json<serde_json::Value>> {
+    let (remove_img, remove_thumb, cover_photo_id, cover_image_path, dish) = {
+        let mut conn = state.db.get()?;
+        let dish_row: Option<(Option<String>, String)> = conn
+            .query_row(
+                "SELECT created_by, menu_stage FROM dishes WHERE id = ?1",
+                params![dish_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((dish_owner, dish_stage)) = dish_row else {
+            return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
+        };
+
+        let photo_row: Option<(String, Option<String>, Option<String>, Option<String>, i64)> = conn
+            .query_row(
+                "SELECT image_path, thumb_path, media_asset_id, created_by, created_at
+                 FROM dish_photos WHERE id = ?1 AND dish_id = ?2",
+                params![photo_id, dish_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        let Some((img_path, thumb_path, media_asset_id, photo_owner, created_at)) = photo_row
+        else {
+            return Err(AppError::not_found(
+                "PHOTO_NOT_FOUND",
+                "Dish photo not found",
+            ));
+        };
+
+        let prep_token_override =
+            dish_stage == "prep" && principal.is_token() && principal.has_scope("write:prep_menu");
+        if !prep_token_override {
+            let effective_owner = photo_owner.as_deref().or(dish_owner.as_deref());
+            if principal.is_session() {
+                if !principal.user.is_admin
+                    && effective_owner != Some(principal.user.id.as_str())
+                    && dish_owner.as_deref() != Some(principal.user.id.as_str())
+                {
+                    return Err(AppError::forbidden(
+                        "FORBIDDEN",
+                        "Only owner or admin can delete this dish photo",
+                    ));
+                }
+            } else {
+                principal.require_delete_permission(effective_owner, created_at, "dish photo")?;
+            }
+        }
+
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM dish_photos WHERE id = ?1", params![photo_id])?;
+        let (next_cover_id, next_cover_path) = sync_dish_cover_path(&tx, &dish_id)?;
+        record_audit_log(
+            &tx,
+            &principal,
+            if dish_stage == "prep" {
+                "prep_dish.photo.delete"
+            } else {
+                "dish.photo.delete"
+            },
+            "dish_photo",
+            Some(&photo_id),
+            &format!("删除菜品照片 (dish={dish_id})"),
+        );
+        tx.commit()?;
+
+        let (rem_img, rem_thumb) = if media_asset_id.is_none() {
+            (Some(img_path), thumb_path)
+        } else {
+            (None, None)
+        };
+        let settings = get_family_settings(&conn, &state.config.default_tz)?;
+        let today = today_local(&settings.timezone);
+        let dish = load_dishes_hydrated(
+            &conn,
+            &principal.user.id,
+            principal.user.is_admin,
+            &today,
+            true,
+            Some(&dish_id),
+            None,
+            None,
+        )?
+        .into_iter()
+        .next();
+        (rem_img, rem_thumb, next_cover_id, next_cover_path, dish)
+    };
+
+    remove_file(&state, remove_img.as_deref()).await;
+    remove_file(&state, remove_thumb.as_deref()).await;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "coverPhotoId": cover_photo_id,
+        "coverImagePath": cover_image_path,
+        "dish": dish
+    })))
 }
 
 #[derive(Deserialize)]

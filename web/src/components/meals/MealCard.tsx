@@ -7,6 +7,8 @@ import {
   SunIcon,
 } from '@/components/icons';
 import { useI18n } from '@/i18n';
+import { isDefaultMealTitle } from '@/components/meals/MealDrinksAdapter';
+import { MealTitle } from '@/kit/meal';
 import {
   cn,
   formatCents,
@@ -146,7 +148,11 @@ export function MealCard({
       {/* Title & Single Quiet Meta Line */}
       <span className="flex min-w-0 flex-1 flex-col gap-[5px]">
         <span className="truncate text-[17px] font-semibold leading-[23px] tracking-[-0.015em] text-ink">
-          {displayTitle}
+          {isDefaultMealTitle(meal.title) ? (
+            <MealTitle mealType={meal.mealType} size="inline" />
+          ) : (
+            displayTitle
+          )}
         </span>
         <span className="truncate text-[13px] leading-[19px] text-ink-muted">
           {timeLabel} · {placeLabel}

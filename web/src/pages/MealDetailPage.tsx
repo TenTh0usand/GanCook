@@ -17,7 +17,9 @@ import {
 import { PageHeader } from '@/components/AppShell';
 import { SteamBowlIcon } from '@/components/illustrations/KitchenArt';
 import { MealLifecycleRail } from '@/components/meals/MealLifecycleRail';
+import { MealDrinksAdapter, isDefaultMealTitle } from '@/components/meals/MealDrinksAdapter';
 import { MealModeCard } from '@/components/meals/MealModeCard';
+import { MealGreeting, MealTitle } from '@/kit/meal';
 import { MealPhotosSection } from '@/components/meals/MealPhotosSection';
 import { MealRolesCard } from '@/components/meals/MealRolesCard';
 import { OutingFormSheet } from '@/components/meals/OutingFormSheet';
@@ -439,8 +441,20 @@ export default function MealDetailPage() {
       {/* Quiet Header with Status + >=44x44 Overflow Menu */}
       <PageHeader
         backTo="/meals"
-        title={displayTitle}
-        subtitle={dateLabel}
+        title={
+          isDefaultMealTitle(meal.title) ? (
+            <MealTitle mealType={meal.mealType} size="inline" />
+          ) : (
+            displayTitle
+          )
+        }
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-x-2">
+            <span>{dateLabel}</span>
+            <span aria-hidden="true">·</span>
+            <MealGreeting key={meal.id} />
+          </span>
+        }
         right={
           <div className="flex items-center gap-2">
             <span
@@ -773,6 +787,15 @@ export default function MealDetailPage() {
               </Button>
             </section>
           )}
+
+          {/* Independent Drinks Section linked to this Meal */}
+          <div className="border-t border-hairline pt-6">
+            <MealDrinksAdapter
+              mealId={meal.id}
+              date={meal.date}
+              readOnly={meal.status === 'cancelled'}
+            />
+          </div>
 
           {/* Desktop Right Sticky Rail — Kitchen Roles visible alongside dishes for active home meals */}
           {!isOut && meal.status !== 'done' && (

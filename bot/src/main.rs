@@ -13,7 +13,9 @@ use gancook_bot::gancook::GanCookClient;
 use gancook_bot::llm::{ActionPlan, LlmClient};
 use gancook_bot::media::{choose_vision_max_side, process_dual_track_image};
 use gancook_bot::scheduler::{flush_reason, seconds_until_flush, FlushReason};
-use gancook_bot::telegram::{TelegramClient, TgCallbackQuery, TgMessage, TgUpdate};
+use gancook_bot::telegram::{
+    TelegramClient, TgCallbackQuery, TgMediaAttachment, TgMessage, TgUpdate,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -337,9 +339,9 @@ async fn handle_message(ctx: &Arc<AppContext>, msg: TgMessage) {
     }
 
     let text = msg.content_text();
-    let photo_file_id = msg.best_photo_file_id().map(ToString::to_string);
+    let media_att = msg.media_attachment();
 
-    if text.is_none() && photo_file_id.is_none() {
+    if text.is_none() && media_att.is_none() {
         if msg.voice.is_some() {
             let _ = ctx
                 .tg
@@ -363,25 +365,55 @@ async fn handle_message(ctx: &Arc<AppContext>, msg: TgMessage) {
         }
     };
 
-    let (orig_path, vision_path) = if let Some(file_id) = photo_file_id {
-        let existing_imgs = ctx.db.count_batch_images(&batch.id).unwrap_or(0);
-        let vision_side = choose_vision_max_side(existing_imgs);
-        match download_and_cache_photo(ctx, &batch.id, &file_id, vision_side).await {
-            Ok((orig, vis)) => (Some(orig), Some(vis)),
-            Err(e) => {
-                warn!(error = %e, file_id = %file_id, "Failed downloading/processing photo");
-                let _ = ctx
-                    .tg
-                    .send_message(chat_id, &format!("⚠️ 图片下载或压缩失败：{e}"), None)
-                    .await;
-                return;
+    let (orig_path, vision_path, raw_media_path, video_path, media_kind) = match media_att {
+        Some(TgMediaAttachment::Photo { file_id }) => {
+            let existing_imgs = ctx.db.count_batch_images(&batch.id).unwrap_or(0);
+            let vision_side = choose_vision_max_side(existing_imgs);
+            match download_and_cache_photo(ctx, &batch.id, &file_id, vision_side, false).await {
+                Ok((orig, vis, raw)) => (Some(orig), Some(vis), raw, None, Some("image")),
+                Err(e) => {
+                    warn!(error = %e, file_id = %file_id, "Failed downloading/processing photo");
+                    let _ = ctx
+                        .tg
+                        .send_message(chat_id, &format!("⚠️ 图片下载或压缩失败：{e}"), None)
+                        .await;
+                    return;
+                }
             }
         }
-    } else {
-        (None, None)
+        Some(TgMediaAttachment::RawImageDocument { file_id, .. }) => {
+            // Preserve raw original file (keeps Android Motion Photo trailing MP4 intact!)
+            let existing_imgs = ctx.db.count_batch_images(&batch.id).unwrap_or(0);
+            let vision_side = choose_vision_max_side(existing_imgs);
+            match download_and_cache_photo(ctx, &batch.id, &file_id, vision_side, true).await {
+                Ok((orig, vis, raw)) => (Some(orig), Some(vis), raw, None, Some("motion_photo")),
+                Err(e) => {
+                    warn!(error = %e, file_id = %file_id, "Failed downloading raw image document");
+                    let _ = ctx
+                        .tg
+                        .send_message(chat_id, &format!("⚠️ 原图下载或处理失败：{e}"), None)
+                        .await;
+                    return;
+                }
+            }
+        }
+        Some(TgMediaAttachment::Video { file_id, mime, .. }) => {
+            match download_and_cache_video(ctx, &batch.id, &file_id, &mime).await {
+                Ok(vpath) => (None, None, Some(vpath.clone()), Some(vpath), Some("video")),
+                Err(e) => {
+                    warn!(error = %e, file_id = %file_id, "Failed downloading video");
+                    let _ = ctx
+                        .tg
+                        .send_message(chat_id, &format!("⚠️ 视频下载失败：{e}"), None)
+                        .await;
+                    return;
+                }
+            }
+        }
+        None => (None, None, None, None, None),
     };
 
-    let (_saved, total_images) = match ctx.db.append_message(
+    let (_saved, total_images) = match ctx.db.append_message_with_media(
         &batch.id,
         chat_id,
         user_id,
@@ -389,6 +421,10 @@ async fn handle_message(ctx: &Arc<AppContext>, msg: TgMessage) {
         text.as_deref(),
         orig_path.as_deref(),
         vision_path.as_deref(),
+        raw_media_path.as_deref(),
+        video_path.as_deref(),
+        media_kind,
+        msg.media_group_id.as_deref(),
         received_at,
     ) {
         Ok(res) => res,
@@ -604,8 +640,14 @@ async fn download_and_cache_photo(
     batch_id: &str,
     file_id: &str,
     vision_max_side: u32,
-) -> Result<(String, String), String> {
+    preserve_raw: bool,
+) -> Result<(String, String, Option<String>), String> {
     let raw_bytes = ctx.tg.download_file(file_id).await?;
+    let raw_for_disk = if preserve_raw {
+        Some(raw_bytes.clone())
+    } else {
+        None
+    };
     let processed =
         tokio::task::spawn_blocking(move || process_dual_track_image(&raw_bytes, vision_max_side))
             .await
@@ -625,10 +667,48 @@ async fn download_and_cache_photo(
         return Err(format!("Failed writing vision cache image: {e}"));
     }
 
+    let raw_path_str = if let Some(bytes) = raw_for_disk {
+        let rp = cache_dir.join(format!("{batch_id}_{token}_raw.jpg"));
+        if std::fs::write(&rp, &bytes).is_ok() {
+            Some(rp.to_string_lossy().to_string())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     Ok((
         orig_path.to_string_lossy().to_string(),
         vision_path.to_string_lossy().to_string(),
+        raw_path_str,
     ))
+}
+
+async fn download_and_cache_video(
+    ctx: &Arc<AppContext>,
+    batch_id: &str,
+    file_id: &str,
+    mime: &str,
+) -> Result<String, String> {
+    let bytes = ctx.tg.download_file(file_id).await?;
+    if bytes.is_empty() {
+        return Err("Downloaded video is empty".to_string());
+    }
+    if bytes.len() > 25 * 1024 * 1024 {
+        return Err("Video exceeds 25MB limit".to_string());
+    }
+    let cache_dir = ctx.config.cache_dir();
+    std::fs::create_dir_all(&cache_dir).map_err(|e| format!("Failed creating cache dir: {e}"))?;
+    let ext = if mime.eq_ignore_ascii_case("video/quicktime") {
+        "mov"
+    } else {
+        "mp4"
+    };
+    let token = Uuid::new_v4().simple().to_string();
+    let path = cache_dir.join(format!("{batch_id}_{token}_video.{ext}"));
+    std::fs::write(&path, &bytes).map_err(|e| format!("Failed writing video cache file: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 async fn flush_batch(ctx: &Arc<AppContext>, batch_id: &str, reason: FlushReason) {

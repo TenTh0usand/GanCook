@@ -926,89 +926,85 @@ export function MenuBrowser({
             </div>
           )}
         </div>
-      ) : isSparseBrowse ? (
-        <div className="mt-5 grid gap-5 lg:grid-cols-2">
-          {filteredDishes.map((dish) => (
-            <FeaturedDish
-              key={dish.id}
-              dish={dish}
-              compact
-              disabled={disabled}
-              imagePath={dish.imagePath}
-              label={formatDishMeta(dish, categoryNameMap, t)}
-              onClick={(event) => onDishClick(dish, event.currentTarget)}
-            />
-          ))}
-        </div>
       ) : (
         <>
-          {categoryTabs.length > 1 && (
-            <div className="flex items-center justify-between gap-4 lg:mt-1 lg:mb-5">
-              <LayoutGroup id={segmentedLayoutId}>
-                <div
-                  role="tablist"
-                  aria-label={t('catmgr.sectionTitle')}
-                  className="gc-scroll-x gc-scroll-x-fade -mr-[20px] flex h-[64px] min-w-0 flex-1 items-center gap-1.5 pr-8 text-[14px] lg:mr-0 lg:h-[44px] lg:gap-[20px] lg:pr-0 lg:text-[16px]"
-                >
-                  {categoryTabs.map((tab) => {
-                    const active = activeCatId === tab.id;
-                    const pressed = pressedCatId === tab.id;
-                    const releaseTabPress = () =>
-                      setPressedCatId((curr) => (curr === tab.id ? null : curr));
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        data-cat-tab={tab.id}
-                        aria-selected={active}
-                        onPointerDown={(e) => {
-                          if (e.pointerType === 'mouse' && e.button !== 0) return;
-                          setPressedCatId(tab.id);
-                        }}
-                        onPointerUp={releaseTabPress}
-                        onPointerCancel={releaseTabPress}
-                        onPointerLeave={releaseTabPress}
-                        onBlur={releaseTabPress}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') setPressedCatId(tab.id);
-                        }}
-                        onKeyUp={releaseTabPress}
-                        onClick={() => setActiveCatId(tab.id)}
-                        className={cn(
-                          'group/cattab relative flex h-[44px] min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]',
-                          'px-3 lg:px-1.5',
-                          active ? 'font-bold text-action-fg lg:text-ink' : 'font-medium text-ink lg:text-ink-muted lg:hover:text-ink',
-                        )}
-                      >
-                        <span className="pointer-events-none absolute inset-x-0 inset-y-[5px] z-0 rounded-full bg-surface-muted lg:hidden" />
-                        {active && (
-                          <m.span
-                            layoutId={segmentedLayoutId}
-                            transition={reduce ? { duration: 0 } : SPRINGS.snappy}
-                            className="pointer-events-none absolute inset-x-0 inset-y-[5px] z-[1] rounded-full bg-action lg:inset-x-[3px] lg:top-auto lg:bottom-0 lg:h-[3px] lg:bg-brand-indicator"
-                          />
-                        )}
-                        <span
-                          data-press-inner="true"
+          {(categoryTabs.length > 1 || mode === 'browse') && (
+            <div
+              className={cn(
+                'flex items-center gap-2 lg:mt-1 lg:mb-5 lg:gap-4',
+                categoryTabs.length > 1 ? 'justify-between' : 'justify-end py-1.5',
+              )}
+            >
+              {categoryTabs.length > 1 && (
+                <LayoutGroup id={segmentedLayoutId}>
+                  <div
+                    role="tablist"
+                    aria-label={t('catmgr.sectionTitle')}
+                    className={cn(
+                      'gc-scroll-x gc-scroll-x-fade flex h-[64px] min-w-0 flex-1 items-center gap-1.5 pr-4 text-[14px] lg:mr-0 lg:h-[44px] lg:gap-[20px] lg:pr-0 lg:text-[16px]',
+                      mode !== 'browse' && '-mr-[20px] pr-8',
+                    )}
+                  >
+                    {categoryTabs.map((tab) => {
+                      const active = activeCatId === tab.id;
+                      const pressed = pressedCatId === tab.id;
+                      const releaseTabPress = () =>
+                        setPressedCatId((curr) => (curr === tab.id ? null : curr));
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          data-cat-tab={tab.id}
+                          aria-selected={active}
+                          onPointerDown={(e) => {
+                            if (e.pointerType === 'mouse' && e.button !== 0) return;
+                            setPressedCatId(tab.id);
+                          }}
+                          onPointerUp={releaseTabPress}
+                          onPointerCancel={releaseTabPress}
+                          onPointerLeave={releaseTabPress}
+                          onBlur={releaseTabPress}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') setPressedCatId(tab.id);
+                          }}
+                          onKeyUp={releaseTabPress}
+                          onClick={() => setActiveCatId(tab.id)}
                           className={cn(
-                            'relative z-[2] inline-flex items-center justify-center',
-                            !reduce &&
-                              'transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/cattab:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/cattab:scale-100',
-                            !reduce && pressed && 'scale-[0.94]',
+                            'group/cattab relative flex h-[44px] min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]',
+                            'px-3 lg:px-1.5',
+                            active ? 'font-bold text-action-fg lg:text-ink' : 'font-medium text-ink lg:text-ink-muted lg:hover:text-ink',
                           )}
                         >
-                          {tab.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </LayoutGroup>
+                          <span className="pointer-events-none absolute inset-x-0 inset-y-[5px] z-0 rounded-full bg-surface-muted lg:hidden" />
+                          {active && (
+                            <m.span
+                              layoutId={segmentedLayoutId}
+                              transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+                              className="pointer-events-none absolute inset-x-0 inset-y-[5px] z-[1] rounded-full bg-action lg:inset-x-[3px] lg:top-auto lg:bottom-0 lg:h-[3px] lg:bg-brand-indicator"
+                            />
+                          )}
+                          <span
+                            data-press-inner="true"
+                            className={cn(
+                              'relative z-[2] inline-flex items-center justify-center',
+                              !reduce &&
+                                'transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/cattab:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/cattab:scale-100',
+                              !reduce && pressed && 'scale-[0.94]',
+                            )}
+                          >
+                            {tab.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </LayoutGroup>
+              )}
 
-              {/* Desktop Grid / List view switcher (shots/05.png) */}
+              {/* Grid / List view switcher (enabled on mobile & desktop, sparse & full menus) */}
               {mode === 'browse' && (
-                <div className="hidden shrink-0 items-center gap-2 pr-1 lg:flex">
+                <div className="flex shrink-0 items-center gap-1 pr-0.5 lg:gap-2 lg:pr-1">
                   <button
                     type="button"
                     data-view-toggle="grid"

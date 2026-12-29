@@ -86,9 +86,41 @@ function stripExt(name: string): string {
 }
 
 /**
+ * Detect whether a JPEG file is an Android Motion Photo (Pixel / Xiaomi / Samsung / OPPO)
+ * carrying an embedded MP4 tail referenced by XMP `MicroVideoOffset` or `MotionPhoto`.
+ * If true, Canvas re-encoding must be skipped so the server can extract both cover + video.
+ */
+export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
+  if (file.size < 64) return false;
+  const lowerName = file.name.toLowerCase();
+  const isJpegLike =
+    file.type === 'image/jpeg' ||
+    file.type === '' ||
+    lowerName.endsWith('.jpg') ||
+    lowerName.endsWith('.jpeg');
+  if (!isJpegLike) return false;
+
+  try {
+    const headLen = Math.min(file.size, 256 * 1024);
+    const buf = new Uint8Array(await file.slice(0, headLen).arrayBuffer());
+    if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+      return false;
+    }
+    const text = new TextDecoder('latin1').decode(buf);
+    return (
+      text.includes('MicroVideoOffset') ||
+      (text.includes('MotionPhoto') && (text.includes('video/mp4') || text.includes('Item:Length')))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Single unified client image compressor.
  * - <= 2MB, maxSide 2048px (photos) or 1280px (dishes & avatars)
  * - WebP with automatic JPEG fallback
+ * - Preserves SVG files and Android Motion Photos (embedded MP4) untouched
  * - Accepts empty file.type from Mobile Chrome
  * - Never calls crypto.randomUUID() (plain HTTP LAN safe)
  */
@@ -100,6 +132,19 @@ export async function compressImage(
   const defaults = PRESET_DEFAULTS[preset];
   const maxSide = options.maxSide ?? defaults.maxSide;
   const maxBytes = options.maxBytes ?? defaults.maxBytes;
+
+  // Keep SVG illustrations untouched
+  if (
+    file.type === 'image/svg+xml' ||
+    file.name.toLowerCase().endsWith('.svg')
+  ) {
+    return file;
+  }
+
+  // Keep Android Motion Photos untouched so server-side zero-FFmpeg splitter extracts the MP4
+  if (await isAndroidMotionPhoto(file)) {
+    return file;
+  }
 
   // Keep tiny animated GIFs untouched if already well under limit
   if (file.type === 'image/gif' && file.size <= maxBytes) {

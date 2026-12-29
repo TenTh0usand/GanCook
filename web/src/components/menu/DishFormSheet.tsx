@@ -24,19 +24,30 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
+import { MarkdownView } from '@/components/ui/MarkdownView';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
+import { DishPhotoGallery } from '@/kit/dish-photos';
+import type { LivePhoto } from '@/kit/live';
 import { api } from '@/lib/api';
 import { compressImage } from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
 import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
-import type { CategoryItem, DishCookLogItem, DishItem } from '@/lib/types';
+import type {
+  CategoryItem,
+  DishCookLogItem,
+  DishItem,
+  DishPhotoItem,
+  MenuStage,
+  PrepKind,
+} from '@/lib/types';
 
 export interface DishFormSheetProps {
   open: boolean;
   dish: DishItem | null;
   categories: CategoryItem[];
   today: string;
+  defaultMenuStage?: MenuStage;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
 }
@@ -107,6 +118,7 @@ export function DishFormSheet({
   dish,
   categories,
   today,
+  defaultMenuStage = 'formal',
   onClose,
   onSaved,
 }: DishFormSheetProps) {
@@ -116,6 +128,8 @@ export function DishFormSheet({
   const reduce = useLiveReducedMotion();
 
   const isEdit = dish !== null;
+  const effectiveStage: MenuStage = dish?.menuStage ?? defaultMenuStage;
+  const isPrep = effectiveStage === 'prep';
   const canEdit = !isEdit || dish.canEdit;
 
   // Existing dish opens in calm editorial View Mode first; new dish opens directly in Form Mode
@@ -127,10 +141,17 @@ export function DishFormSheet({
   const [category, setCategory] = useState<string>('');
   const [subcategory, setSubcategory] = useState<string>('');
   const [pinned, setPinned] = useState(false);
+  const [prepKind, setPrepKind] = useState<PrepKind>('wishlist');
+  const [recipeMd, setRecipeMd] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+
+  // Multi-photo gallery state for existing dish view mode
+  const [galleryPhotos, setGalleryPhotos] = useState<DishPhotoItem[]>([]);
+  const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
+  const [galleryMuted, setGalleryMuted] = useState(true);
 
   const [pickedFile, setPickedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [removeImage, setRemoveImage] = useState(false);
   const [coverBroken, setCoverBroken] = useState(false);
   const [compressing, setCompressing] = useState(false);
 
@@ -138,6 +159,14 @@ export function DishFormSheet({
   const [statusBusy, setStatusBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [failedUploadQueue, setFailedUploadQueue] = useState<{
+    dishId: string;
+    files: File[];
+  } | null>(null);
+  const [retryingFailedPhotos, setRetryingFailedPhotos] = useState(false);
+  // Generation & active-dish guards prevent late responses from dish A mutating dish B
+  const openGenRef = useRef(0);
+  const activeDishIdRef = useRef<string | null>(null);
 
   // Cook logs state (for existing dishes) + inline 2-step delete confirmation
   const [cookLogs, setCookLogs] = useState<DishCookLogItem[]>([]);
@@ -180,10 +209,16 @@ export function DishFormSheet({
     return { rootCats: roots, subCatsByParent: subs, catNameMap: names };
   }, [categories]);
 
-  // Reset form ONLY when opening the sheet or switching to a different dish id
+  // Reset form & invalidate any in-flight gallery uploads whenever sheet closes or dish switches
   const dishId = dish?.id ?? null;
   useEffect(() => {
-    if (!open) return;
+    openGenRef.current += 1;
+    activeDishIdRef.current = open ? dishId : null;
+    if (!open) {
+      setFailedUploadQueue(null);
+      setRetryingFailedPhotos(false);
+      return;
+    }
     setEditing(dish === null);
     setName(dish?.name ?? '');
     setDescription(dish?.description ?? '');
@@ -191,14 +226,22 @@ export function DishFormSheet({
     setCategory(dish?.category ?? '');
     setSubcategory(dish?.subcategory ?? '');
     setPinned(dish?.pinned ?? false);
+    setPrepKind(dish?.prepKind ?? 'wishlist');
+    setRecipeMd(dish?.recipeMd ?? '');
+    setSourceUrl(dish?.sourceUrl ?? '');
+    setGalleryPhotos(dish?.photos ?? []);
+    setActivePhotoId(
+      dish?.photos?.find((p) => p.isCover)?.id ?? dish?.photos?.[0]?.id ?? null,
+    );
     setPickedFile(null);
-    setRemoveImage(false);
     setCoverBroken(false);
     setCompressing(false);
     setSaving(false);
     setStatusBusy(false);
     setConfirmDelete(false);
     setDeleting(false);
+    setFailedUploadQueue(null);
+    setRetryingFailedPhotos(false);
     setCookLogs(dish?.recentLogs ?? []);
     setCookTotal(dish?.cookTotal ?? 0);
     setLogDate(today);
@@ -223,7 +266,200 @@ export function DishFormSheet({
     [category, subCatsByParent],
   );
 
-  const existingPhotoUrl = !removeImage ? uploadUrl(dish?.imagePath) : null;
+  // Keep galleryPhotos synchronized when parent refreshes dish
+  useEffect(() => {
+    if (open && dish) {
+      setGalleryPhotos(Array.isArray(dish.photos) ? dish.photos : []);
+    }
+  }, [open, dish]);
+
+  const liveGalleryPhotos = useMemo<LivePhoto[]>(() => {
+    if (!dish) return [];
+    if (galleryPhotos.length > 0) {
+      return galleryPhotos.map((p) => ({
+        id: p.id,
+        cover: uploadUrl(p.imagePath) ?? '',
+        alt: dish.name,
+        video: uploadUrl(p.liveVideoPath) ?? undefined,
+      }));
+    }
+    const legacy = uploadUrl(dish.imagePath);
+    if (legacy) {
+      return [
+        {
+          id: `legacy-${dish.id}`,
+          cover: legacy,
+          alt: dish.name,
+        },
+      ];
+    }
+    return [];
+  }, [dish, galleryPhotos]);
+
+  const galleryCoverId = useMemo(() => {
+    if (galleryPhotos.length > 0) {
+      return (
+        galleryPhotos.find((p) => p.isCover)?.id ?? galleryPhotos[0]?.id ?? null
+      );
+    }
+    return liveGalleryPhotos[0]?.id ?? null;
+  }, [galleryPhotos, liveGalleryPhotos]);
+
+  const uploadPhotoBatch = async (
+    targetDishId: string,
+    files: readonly File[],
+  ): Promise<boolean> => {
+    if (!canEdit || files.length === 0) return true;
+    const reqGen = openGenRef.current;
+    const reqDishId = targetDishId;
+    const isCurrent = () =>
+      openGenRef.current === reqGen && activeDishIdRef.current === reqDishId;
+
+    let uploadedCount = 0;
+    const remainingFailed: File[] = [];
+
+    for (const file of files) {
+      if (!isCurrent()) {
+        if (uploadedCount > 0) void onSaved();
+        return false;
+      }
+      try {
+        const processed = await compressImage(file, {
+          maxSide: 1280,
+          preset: 'dish',
+        });
+        if (!isCurrent()) {
+          if (uploadedCount > 0) void onSaved();
+          return false;
+        }
+        const res = await api.dishes.addPhoto(reqDishId, { image: processed });
+        uploadedCount += 1;
+        if (!isCurrent()) {
+          void onSaved();
+          return false;
+        }
+        setGalleryPhotos(res.dish.photos ?? []);
+        setActivePhotoId(res.photo.id);
+      } catch {
+        if (!isCurrent()) {
+          if (uploadedCount > 0) void onSaved();
+          return false;
+        }
+        remainingFailed.push(file);
+      }
+    }
+
+    if (!isCurrent()) {
+      if (uploadedCount > 0) void onSaved();
+      return false;
+    }
+
+    setFailedUploadQueue(
+      remainingFailed.length > 0
+        ? { dishId: reqDishId, files: remainingFailed }
+        : null,
+    );
+    if (uploadedCount > 0) {
+      await onSaved();
+    }
+
+    if (!isCurrent()) return false;
+
+    if (remainingFailed.length > 0) {
+      toast.error(
+        locale === 'en'
+          ? uploadedCount > 0
+            ? `${uploadedCount} uploaded, ${remainingFailed.length} failed. Retry will only resend failed photos.`
+            : `${remainingFailed.length} photo(s) failed to upload.`
+          : uploadedCount > 0
+            ? `已成功上传 ${uploadedCount} 张，${remainingFailed.length} 张失败，重试将仅补传失败项`
+            : `${remainingFailed.length} 张上传失败，请重试`,
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleGalleryAddFiles = async (files: readonly File[]) => {
+    if (!dish) return;
+    // Outer DishFormSheet owns multi-file upload reconciliation & error banner so
+    // DishPhotos never retains a stale inner upload error after outer retry succeeds.
+    await uploadPhotoBatch(dish.id, files);
+  };
+
+  const handleRetryFailedPhotos = async () => {
+    if (
+      !dish ||
+      retryingFailedPhotos ||
+      !failedUploadQueue ||
+      failedUploadQueue.dishId !== dish.id ||
+      failedUploadQueue.files.length === 0
+    ) {
+      return;
+    }
+    const reqGen = openGenRef.current;
+    const reqDishId = dish.id;
+    setRetryingFailedPhotos(true);
+    try {
+      const ok = await uploadPhotoBatch(reqDishId, failedUploadQueue.files);
+      if (
+        ok &&
+        openGenRef.current === reqGen &&
+        activeDishIdRef.current === reqDishId
+      ) {
+        toast.success(
+          locale === 'en' ? 'Failed photos uploaded' : '失败照片已补传成功',
+        );
+      }
+    } finally {
+      if (
+        openGenRef.current === reqGen &&
+        activeDishIdRef.current === reqDishId
+      ) {
+        setRetryingFailedPhotos(false);
+      }
+    }
+  };
+
+  const handleGallerySetCover = async (photoId: string) => {
+    if (!dish || !canEdit || photoId.startsWith('legacy-')) return;
+    const reqGen = openGenRef.current;
+    const reqDishId = dish.id;
+    const res = await api.dishes.setPhotoCover(reqDishId, photoId);
+    if (
+      openGenRef.current === reqGen &&
+      activeDishIdRef.current === reqDishId
+    ) {
+      setGalleryPhotos(res.dish.photos ?? []);
+    }
+    await onSaved();
+  };
+
+  const handleGalleryDelete = async (
+    photoId: string,
+    nextCoverId: string | null,
+  ) => {
+    if (!dish || !canEdit || photoId.startsWith('legacy-')) return;
+    const reqGen = openGenRef.current;
+    const reqDishId = dish.id;
+    const res = await api.dishes.deletePhoto(reqDishId, photoId);
+    if (
+      openGenRef.current === reqGen &&
+      activeDishIdRef.current === reqDishId
+    ) {
+      const nextPhotos = res.dish.photos ?? [];
+      setGalleryPhotos(nextPhotos);
+      setActivePhotoId(
+        nextPhotos.find((p) => p.id === nextCoverId)?.id ??
+          nextPhotos.find((p) => p.isCover)?.id ??
+          nextPhotos[0]?.id ??
+          null,
+      );
+    }
+    await onSaved();
+  };
+
+  const existingPhotoUrl = uploadUrl(dish?.imagePath);
   const shownPhotoUrl = previewUrl ?? existingPhotoUrl;
 
   const handlePickFiles = async (files: File[]) => {
@@ -236,7 +472,6 @@ export function DishFormSheet({
         preset: 'dish',
       });
       setPickedFile(compressed);
-      setRemoveImage(false);
       setCoverBroken(false);
     } catch {
       toast.error(t('photo.err.BAD_FILE'));
@@ -246,11 +481,11 @@ export function DishFormSheet({
   };
 
   const handleClearPhoto = () => {
+    // Only clears an unsaved local file during dish creation; persisted photos
+    // must always be removed via DishPhotoGallery's two-step confirmation.
     setCoverBroken(false);
-    if (pickedFile) {
+    if (!isEdit && pickedFile) {
       setPickedFile(null);
-    } else if (dish?.imagePath) {
-      setRemoveImage(true);
     }
   };
 
@@ -285,8 +520,10 @@ export function DishFormSheet({
           category: category || null,
           subcategory: subcategory || null,
           pinned,
-          image: pickedFile,
-          removeImage: removeImage && !pickedFile,
+          menuStage: dish.menuStage,
+          prepKind: dish.menuStage === 'prep' ? prepKind : undefined,
+          recipeMd: dish.menuStage === 'prep' ? recipeMd : undefined,
+          sourceUrl: dish.menuStage === 'prep' ? sourceUrl.trim() : undefined,
         });
       } else {
         await api.dishes.create({
@@ -296,6 +533,11 @@ export function DishFormSheet({
           category: category || null,
           subcategory: subcategory || null,
           pinned,
+          menuStage: defaultMenuStage,
+          prepKind: defaultMenuStage === 'prep' ? prepKind : undefined,
+          recipeMd: defaultMenuStage === 'prep' ? recipeMd : undefined,
+          sourceUrl:
+            defaultMenuStage === 'prep' ? sourceUrl.trim() : undefined,
           image: pickedFile,
         });
       }
@@ -486,44 +728,97 @@ export function DishFormSheet({
           transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
           className="space-y-4 pb-6 sm:space-y-4"
         >
-          {/* Wider desktop crop (21:9, max-h-210px) so first screen shows date + log button intact */}
-          <div
-            className={cn(
-              'relative aspect-[16/10] w-full overflow-hidden rounded-[22px] sm:aspect-[21/9] sm:max-h-[208px]',
-              existingPhotoUrl && !coverBroken
-                ? 'bg-surface-muted'
-                : isPepper
-                  ? 'bg-[var(--sketch-bg)]'
-                  : 'bg-[var(--season)]',
-            )}
-          >
-            {existingPhotoUrl && !coverBroken ? (
-              <img
-                src={existingPhotoUrl}
-                alt={dish.name}
-                onError={() => setCoverBroken(true)}
-                className="size-full object-cover object-center"
-              />
-            ) : (
-              <div className="flex size-full items-center justify-center p-5">
-                <FallbackArt className="h-[78%] w-auto max-w-[184px]" />
-              </div>
-            )}
+          {/* Multi-Photo Dish Gallery (Cover Flag, LIVE badge, Multi-Add, Lightbox, Set Cover, 2-step Delete) */}
+          <div data-dish-photo-gallery="true" className="space-y-2.5">
+            <DishPhotoGallery
+              key={dish.id}
+              photos={liveGalleryPhotos}
+              coverId={galleryCoverId}
+              activeId={activePhotoId}
+              onActiveChange={setActivePhotoId}
+              muted={galleryMuted}
+              onMutedChange={setGalleryMuted}
+              canEdit={canEdit}
+              onAddFiles={canEdit ? handleGalleryAddFiles : undefined}
+              onSetCover={
+                canEdit && galleryPhotos.length > 0
+                  ? handleGallerySetCover
+                  : undefined
+              }
+              onDelete={
+                canEdit && galleryPhotos.length > 0
+                  ? handleGalleryDelete
+                  : undefined
+              }
+            />
 
-            {dish.pinned && (
-              <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#201912]/55 px-3 py-1 text-[12px] font-semibold text-white backdrop-blur-md">
-                <PinIcon size={13} strokeWidth={2.1} />
-                <span>{t('dishform.pinned')}</span>
-              </span>
-            )}
+            {canEdit &&
+              failedUploadQueue &&
+              failedUploadQueue.dishId === dish.id &&
+              failedUploadQueue.files.length > 0 && (
+                <div
+                  role="alert"
+                  data-dish-photo-failed-bar="true"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-danger/25 bg-danger-bg/60 px-3.5 py-2.5 text-[13px] text-danger"
+                >
+                  <span className="min-w-0 flex-1 font-medium">
+                    {locale === 'en'
+                      ? `${failedUploadQueue.files.length} photo(s) failed; succeeded photos are kept.`
+                      : `${failedUploadQueue.files.length} 张照片上传失败，已成功照片已保留`}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-dish-photo-retry-failed="true"
+                      loading={retryingFailedPhotos}
+                      onClick={() => void handleRetryFailedPhotos()}
+                    >
+                      {locale === 'en'
+                        ? `Retry failed (${failedUploadQueue.files.length})`
+                        : `仅重试失败 (${failedUploadQueue.files.length})`}
+                    </Button>
+                    <button
+                      type="button"
+                      aria-label={t('common.close')}
+                      disabled={retryingFailedPhotos}
+                      onClick={() => setFailedUploadQueue(null)}
+                      className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-danger hover:bg-danger-bg"
+                    >
+                      <XIcon size={15} />
+                    </button>
+                  </div>
+                </div>
+              )}
           </div>
 
           {/* Dish Identity & Notes */}
           <div className="space-y-2">
-            {(categoryTrail || dish.status === 'archived') && (
+            {(categoryTrail || dish.status === 'archived' || isPrep || dish.pinned) && (
               <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
                 {categoryTrail && (
                   <span className="text-brand-text">{categoryTrail}</span>
+                )}
+                {isPrep && (
+                  <span className="rounded-full bg-brand-wash px-2.5 py-0.5 text-[12px] font-semibold text-brand-text">
+                    {dish.prepKind === 'learning'
+                      ? locale === 'en'
+                        ? 'Learning'
+                        : '学习中'
+                      : dish.prepKind === 'learned'
+                        ? locale === 'en'
+                          ? 'Learned'
+                          : '已学会'
+                        : locale === 'en'
+                          ? 'Wishlist'
+                          : '愿望单'}
+                  </span>
+                )}
+                {dish.pinned && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-2.5 py-0.5 text-[12px] text-ink-secondary">
+                    <PinIcon size={12} strokeWidth={2.1} />
+                    <span>{t('dishform.pinned')}</span>
+                  </span>
                 )}
                 {dish.status === 'archived' && (
                   <span className="rounded-full bg-surface-muted px-2.5 py-0.5 text-[12px] text-ink-muted">
@@ -543,6 +838,17 @@ export function DishFormSheet({
               </p>
             )}
 
+            {dish.sourceUrl && /^https?:\/\//i.test(dish.sourceUrl) && (
+              <a
+                href={dish.sourceUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[13px] font-medium text-brand-text underline decoration-brand-text/40 underline-offset-2"
+              >
+                {locale === 'en' ? 'Reference recipe link' : '参考食谱来源'}
+              </a>
+            )}
+
             {dish.tags.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {dish.tags.map((tag) => (
@@ -556,6 +862,15 @@ export function DishFormSheet({
               </div>
             )}
           </div>
+
+          {dish.recipeMd && dish.recipeMd.trim().length > 0 && (
+            <section className="space-y-2 border-t border-hairline pt-4">
+              <h4 className="text-[16px] font-bold text-ink">
+                {locale === 'en' ? 'Recipe & Notes' : '做法与心得'}
+              </h4>
+              <MarkdownView source={dish.recipeMd} />
+            </section>
+          )}
 
           {/* Flat Hairline-Separated "我做过" Cook Log History */}
           <section className="space-y-3 border-t border-hairline pt-4">
@@ -699,61 +1014,98 @@ export function DishFormSheet({
           onSubmit={handleSave}
           className="space-y-5 pb-4"
         >
-          {/* Photo Upload / Preview */}
-          <div className="space-y-3">
-            <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[20px] bg-surface-muted sm:aspect-[21/9] sm:max-h-[210px]">
-              {shownPhotoUrl ? (
-                <>
-                  {!coverBroken ? (
+          {/* Photo Upload (Create mode only; existing dish photos are managed safely in DishPhotoGallery) */}
+          {!isEdit ? (
+            <div className="space-y-3">
+              <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[20px] bg-surface-muted sm:aspect-[21/9] sm:max-h-[210px]">
+                {shownPhotoUrl ? (
+                  <>
+                    {!coverBroken ? (
+                      <img
+                        src={shownPhotoUrl}
+                        alt={name || t('dishform.photo')}
+                        onError={() => setCoverBroken(true)}
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-2 text-ink-muted">
+                        <SteamBowlIcon size={28} strokeWidth={1.6} />
+                        <span className="text-[13px] font-medium">{t('photo.err.BAD_FILE')}</span>
+                      </div>
+                    )}
+                    {canEdit && pickedFile && (
+                      <button
+                        type="button"
+                        data-dish-photo-remove="true"
+                        onClick={handleClearPhoto}
+                        aria-label={t('common.delete')}
+                        className="absolute end-1.5 top-1.5 inline-flex size-11 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                      >
+                        <span className="inline-flex size-8 items-center justify-center rounded-full bg-hero-dark/72 text-[var(--ink-on-dark)] backdrop-blur-md">
+                          <XIcon size={16} />
+                        </span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex flex-col items-center gap-2 text-ink-muted">
+                    <SteamBowlIcon size={28} strokeWidth={1.6} />
+                    <span className="text-[13px] font-medium">{t('dishform.photo')}</span>
+                  </div>
+                )}
+
+                {compressing && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-hero-dark/55 backdrop-blur-xs">
+                    <span className="rounded-full bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink">
+                      {t('photo.compressing')}…
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {canEdit && (
+                <PhotoPickerPair
+                  onFiles={(files) => void handlePickFiles(files)}
+                  disabled={busy}
+                />
+              )}
+            </div>
+          ) : (
+            <div
+              data-edit-photo-gallery-hint="true"
+              className="flex items-center justify-between gap-3 rounded-[16px] border border-hairline bg-surface-muted/60 px-3.5 py-2.5"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="size-12 shrink-0 overflow-hidden rounded-[10px] bg-surface">
+                  {existingPhotoUrl && !coverBroken ? (
                     <img
-                      src={shownPhotoUrl}
+                      src={existingPhotoUrl}
                       alt={name || t('dishform.photo')}
                       onError={() => setCoverBroken(true)}
                       className="size-full object-cover"
                     />
                   ) : (
-                    <div className="flex flex-col items-center gap-2 text-ink-muted">
-                      <SteamBowlIcon size={28} strokeWidth={1.6} />
-                      <span className="text-[13px] font-medium">{t('photo.err.BAD_FILE')}</span>
+                    <div className="flex size-full items-center justify-center text-ink-muted">
+                      <SteamBowlIcon size={20} strokeWidth={1.6} />
                     </div>
                   )}
-                  {canEdit && (
-                    <button
-                      type="button"
-                      data-dish-photo-remove="true"
-                      onClick={handleClearPhoto}
-                      aria-label={t('common.delete')}
-                      className="absolute end-1.5 top-1.5 inline-flex size-11 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
-                    >
-                      <span className="inline-flex size-8 items-center justify-center rounded-full bg-hero-dark/72 text-[var(--ink-on-dark)] backdrop-blur-md">
-                        <XIcon size={16} />
-                      </span>
-                    </button>
-                  )}
-                </>
-              ) : (
-                <div className="flex flex-col items-center gap-2 text-ink-muted">
-                  <SteamBowlIcon size={28} strokeWidth={1.6} />
-                  <span className="text-[13px] font-medium">{t('dishform.photo')}</span>
                 </div>
-              )}
-
-              {compressing && (
-                <div className="absolute inset-0 flex items-center justify-center bg-hero-dark/55 backdrop-blur-xs">
-                  <span className="rounded-full bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink">
-                    {t('photo.compressing')}…
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {canEdit && (
-              <PhotoPickerPair
-                onFiles={(files) => void handlePickFiles(files)}
+                <p className="min-w-0 text-[12.5px] leading-snug text-ink-muted">
+                  {locale === 'en'
+                    ? `${liveGalleryPhotos.length} photo(s) · Add, set cover, or delete photos in the dish gallery.`
+                    : `当前共 ${liveGalleryPhotos.length} 张照片 · 添加、设主图或删除请回到详情相册操作`}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={busy}
-              />
-            )}
-          </div>
+                onClick={() => setEditing(false)}
+              >
+                {locale === 'en' ? 'Gallery' : '管理相册'}
+              </Button>
+            </div>
+          )}
 
           {/* Name */}
           <div>
@@ -865,6 +1217,77 @@ export function DishFormSheet({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Prep Menu Fields (stage progress, recipe Markdown, source URL) */}
+          {isPrep && (
+            <div className="space-y-4 border-t border-hairline pt-4">
+              <div>
+                <FieldLabel>
+                  {locale === 'en' ? 'Learning stage' : '预备进度'}
+                </FieldLabel>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { id: 'wishlist', zh: '愿望单', en: 'Wishlist' },
+                      { id: 'learning', zh: '学习中', en: 'Learning' },
+                      { id: 'learned', zh: '已学会', en: 'Learned' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = prepKind === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={!canEdit || busy}
+                        aria-pressed={active}
+                        onClick={() => setPrepKind(opt.id)}
+                        className={cn(
+                          'min-h-[44px] min-w-[44px] cursor-pointer rounded-full px-4 text-[13px] font-semibold transition-colors',
+                          active
+                            ? 'bg-action text-action-fg'
+                            : 'bg-surface-muted text-ink hover:bg-surface-hover',
+                        )}
+                      >
+                        {locale === 'en' ? opt.en : opt.zh}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="dish-form-recipe-md">
+                  {locale === 'en' ? 'Recipe / Notes (Markdown)' : '做法与食谱（支持 Markdown）'}
+                </FieldLabel>
+                <Textarea
+                  id="dish-form-recipe-md"
+                  rows={4}
+                  disabled={!canEdit || busy}
+                  value={recipeMd}
+                  onChange={(e) => setRecipeMd(e.target.value)}
+                  placeholder={
+                    locale === 'en'
+                      ? 'Ingredients and key steps…'
+                      : '记录主料、步骤和火候要点…'
+                  }
+                />
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="dish-form-source-url">
+                  {locale === 'en' ? 'Reference URL (optional)' : '参考视频 / 链接（选填）'}
+                </FieldLabel>
+                <Input
+                  id="dish-form-source-url"
+                  type="url"
+                  disabled={!canEdit || busy}
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                  placeholder="https://..."
+                />
+              </div>
             </div>
           )}
 

@@ -4,10 +4,19 @@ import type {
   BootstrapData,
   CategoryItem,
   DishItem,
+  DishPhotoItem,
+  DrinkItem,
+  DrinkOrderItem,
+  DrinkOrderStatus,
+  DrinkOrdersResponse,
+  DrinksListResponse,
   DutiesData,
   DutyKind,
   FlavorDimKey,
   HealthResponse,
+  JournalDetailResponse,
+  JournalSection,
+  ListJournalsResponse,
   MealDetail,
   MealKind,
   MealListItem,
@@ -15,12 +24,15 @@ import type {
   MealsListResponse,
   MealStatus,
   MealType,
+  MediaAsset,
   MenuData,
   MenuFeatureItem,
+  MenuStage,
   MyTokensResponse,
   OutCategory,
   PrepData,
   PrepItemEntry,
+  PrepKind,
   ReviewMode,
   ScheduleRunResult,
   ScopedApiTokenItem,
@@ -286,8 +298,25 @@ export const api = {
   },
 
   menu: {
-    get: (includeArchived = false) =>
-      request<MenuData>(`/api/v1/menu${qs({ includeArchived: includeArchived ? '1' : undefined })}`),
+    get: (
+      options:
+        | boolean
+        | {
+            includeArchived?: boolean;
+            stage?: MenuStage | 'all';
+            prepKind?: PrepKind;
+          } = false,
+    ) => {
+      const normalized =
+        typeof options === 'boolean' ? { includeArchived: options } : options;
+      return request<MenuData>(
+        `/api/v1/menu${qs({
+          includeArchived: normalized.includeArchived ? '1' : undefined,
+          stage: normalized.stage,
+          prepKind: normalized.prepKind,
+        })}`,
+      );
+    },
   },
 
   dishes: {
@@ -298,8 +327,35 @@ export const api = {
       category?: string | null;
       subcategory?: string | null;
       pinned?: boolean;
+      menuStage?: MenuStage;
+      prepKind?: PrepKind | null;
+      recipeMd?: string | null;
+      sourceUrl?: string | null;
+      svgImage?: string | null;
       image?: File | null;
     }) => {
+      if (input.svgImage && !input.image) {
+        return request<{ dish: DishItem }>('/api/v1/dishes', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: input.name,
+            description: input.description,
+            tags: Array.isArray(input.tags)
+              ? input.tags
+              : input.tags
+                ? input.tags.split(/\s+/).filter(Boolean)
+                : undefined,
+            category: input.category ?? undefined,
+            subcategory: input.subcategory ?? undefined,
+            pinned: input.pinned,
+            menuStage: input.menuStage,
+            prepKind: input.prepKind ?? undefined,
+            recipeMd: input.recipeMd ?? undefined,
+            sourceUrl: input.sourceUrl ?? undefined,
+            svgImage: input.svgImage,
+          }),
+        });
+      }
       const fd = new FormData();
       fd.set('name', input.name);
       if (input.description !== undefined) fd.set('description', input.description);
@@ -309,6 +365,14 @@ export const api = {
       if (input.category) fd.set('category', input.category);
       if (input.subcategory) fd.set('subcategory', input.subcategory);
       if (input.pinned !== undefined) fd.set('pinned', input.pinned ? '1' : '0');
+      if (input.menuStage) fd.set('menuStage', input.menuStage);
+      if (input.prepKind) fd.set('prepKind', input.prepKind);
+      if (input.recipeMd !== undefined && input.recipeMd !== null) {
+        fd.set('recipeMd', input.recipeMd);
+      }
+      if (input.sourceUrl !== undefined && input.sourceUrl !== null) {
+        fd.set('sourceUrl', input.sourceUrl);
+      }
       if (input.image) fd.set('image', input.image);
       return request<{ dish: DishItem }>('/api/v1/dishes', {
         method: 'POST',
@@ -324,6 +388,10 @@ export const api = {
         category?: string;
         subcategory?: string;
         pinned?: boolean;
+        menuStage?: MenuStage;
+        prepKind?: PrepKind;
+        recipeMd?: string;
+        sourceUrl?: string;
       }>,
     ) =>
       request<{ created: number; skipped: number; ids: string[] }>('/api/v1/dishes/batch', {
@@ -340,10 +408,38 @@ export const api = {
         category?: string | null;
         subcategory?: string | null;
         pinned?: boolean;
+        menuStage?: MenuStage;
+        prepKind?: PrepKind | null;
+        recipeMd?: string | null;
+        sourceUrl?: string | null;
+        svgImage?: string | null;
         image?: File | null;
         removeImage?: boolean;
       },
     ) => {
+      if (input.svgImage && !input.image) {
+        return request<{ dish: DishItem }>(`/api/v1/dishes/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: input.name,
+            description: input.description,
+            tags: Array.isArray(input.tags)
+              ? input.tags
+              : input.tags
+                ? input.tags.split(/\s+/).filter(Boolean)
+                : undefined,
+            category: input.category ?? '',
+            subcategory: input.subcategory ?? '',
+            pinned: input.pinned,
+            menuStage: input.menuStage,
+            prepKind: input.prepKind ?? '',
+            recipeMd: input.recipeMd ?? '',
+            sourceUrl: input.sourceUrl ?? '',
+            svgImage: input.svgImage,
+            removeImage: input.removeImage,
+          }),
+        });
+      }
       const fd = new FormData();
       fd.set('name', input.name);
       if (input.description !== undefined) fd.set('description', input.description);
@@ -353,6 +449,10 @@ export const api = {
       fd.set('category', input.category ?? '');
       fd.set('subcategory', input.subcategory ?? '');
       if (input.pinned !== undefined) fd.set('pinned', input.pinned ? '1' : '0');
+      if (input.menuStage) fd.set('menuStage', input.menuStage);
+      if (input.prepKind !== undefined) fd.set('prepKind', input.prepKind ?? '');
+      if (input.recipeMd !== undefined) fd.set('recipeMd', input.recipeMd ?? '');
+      if (input.sourceUrl !== undefined) fd.set('sourceUrl', input.sourceUrl ?? '');
       if (input.image) fd.set('image', input.image);
       if (input.removeImage) fd.set('removeImage', '1');
       return request<{ dish: DishItem }>(`/api/v1/dishes/${encodeURIComponent(id)}`, {
@@ -360,6 +460,62 @@ export const api = {
         body: fd,
       });
     },
+
+    promote: (
+      id: string,
+      body?: { category?: string | null; subcategory?: string | null },
+    ) =>
+      request<{ dish: DishItem }>(`/api/v1/dishes/${encodeURIComponent(id)}/promote`, {
+        method: 'POST',
+        body: JSON.stringify(body ?? {}),
+      }),
+
+    addPhoto: (
+      dishId: string,
+      input: {
+        image?: File | null;
+        svgImage?: string | null;
+        mediaAssetId?: string | null;
+        setCover?: boolean;
+      },
+    ) => {
+      if (!input.image && (input.svgImage || input.mediaAssetId)) {
+        return request<{ photo: DishPhotoItem; dish: DishItem }>(
+          `/api/v1/dishes/${encodeURIComponent(dishId)}/photos`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              svgImage: input.svgImage ?? undefined,
+              mediaAssetId: input.mediaAssetId ?? undefined,
+              setCover: input.setCover,
+            }),
+          },
+        );
+      }
+      const fd = new FormData();
+      if (input.image) fd.set('image', input.image);
+      if (input.mediaAssetId) fd.set('mediaAssetId', input.mediaAssetId);
+      if (input.setCover) fd.set('setCover', '1');
+      return request<{ photo: DishPhotoItem; dish: DishItem }>(
+        `/api/v1/dishes/${encodeURIComponent(dishId)}/photos`,
+        {
+          method: 'POST',
+          body: fd,
+        },
+      );
+    },
+
+    setPhotoCover: (dishId: string, photoId: string) =>
+      request<{ dish: DishItem }>(
+        `/api/v1/dishes/${encodeURIComponent(dishId)}/photos/${encodeURIComponent(photoId)}/cover`,
+        { method: 'PATCH' },
+      ),
+
+    deletePhoto: (dishId: string, photoId: string) =>
+      request<{ ok: boolean; dish: DishItem }>(
+        `/api/v1/dishes/${encodeURIComponent(dishId)}/photos/${encodeURIComponent(photoId)}`,
+        { method: 'DELETE' },
+      ),
 
     setStatus: (id: string, status: 'active' | 'archived') =>
       request<{ ok: boolean }>(`/api/v1/dishes/${encodeURIComponent(id)}/status`, {
@@ -383,6 +539,312 @@ export const api = {
 
     deleteCookLog: (logId: string) =>
       request<{ ok: boolean }>(`/api/v1/cook-logs/${encodeURIComponent(logId)}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  media: {
+    upload: (input: {
+      image: File;
+      video?: File | null;
+      durationMs?: number;
+    }) => {
+      const fd = new FormData();
+      fd.set('image', input.image);
+      if (input.video) fd.set('video', input.video);
+      if (input.durationMs !== undefined) fd.set('durationMs', String(input.durationMs));
+      return request<{ media: MediaAsset }>('/api/v1/media', {
+        method: 'POST',
+        body: fd,
+      });
+    },
+
+    get: (id: string) =>
+      request<{ media: MediaAsset }>(`/api/v1/media/${encodeURIComponent(id)}`),
+
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/v1/media/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  drinks: {
+    list: (params?: { includeArchived?: boolean; category?: string; q?: string }) =>
+      request<DrinksListResponse>(
+        `/api/v1/drinks${qs({
+          includeArchived: params?.includeArchived ? '1' : undefined,
+          category: params?.category,
+          q: params?.q,
+        })}`,
+      ),
+
+    create: (input: {
+      name: string;
+      description?: string;
+      recipeMd?: string;
+      tags?: string | string[];
+      category?: string | null;
+      subcategory?: string | null;
+      tempOptions?: string[];
+      sugarOptions?: string[];
+      defaultTemp?: string | null;
+      defaultSugar?: string | null;
+      pinned?: boolean;
+      svgImage?: string | null;
+      image?: File | null;
+    }) => {
+      if (input.svgImage && !input.image) {
+        return request<{ drink: DrinkItem }>('/api/v1/drinks', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: input.name,
+            description: input.description,
+            recipeMd: input.recipeMd,
+            tags: Array.isArray(input.tags)
+              ? input.tags
+              : input.tags
+                ? input.tags.split(/\s+/).filter(Boolean)
+                : undefined,
+            category: input.category ?? undefined,
+            subcategory: input.subcategory ?? undefined,
+            tempOptions: input.tempOptions,
+            sugarOptions: input.sugarOptions,
+            defaultTemp: input.defaultTemp ?? undefined,
+            defaultSugar: input.defaultSugar ?? undefined,
+            pinned: input.pinned,
+            svgImage: input.svgImage,
+          }),
+        });
+      }
+      const fd = new FormData();
+      fd.set('name', input.name);
+      if (input.description !== undefined) fd.set('description', input.description);
+      if (input.recipeMd !== undefined) fd.set('recipeMd', input.recipeMd);
+      if (input.tags !== undefined) {
+        fd.set('tags', Array.isArray(input.tags) ? input.tags.join(' ') : input.tags);
+      }
+      if (input.category) fd.set('category', input.category);
+      if (input.subcategory) fd.set('subcategory', input.subcategory);
+      if (input.tempOptions) fd.set('tempOptions', JSON.stringify(input.tempOptions));
+      if (input.sugarOptions) fd.set('sugarOptions', JSON.stringify(input.sugarOptions));
+      if (input.defaultTemp) fd.set('defaultTemp', input.defaultTemp);
+      if (input.defaultSugar) fd.set('defaultSugar', input.defaultSugar);
+      if (input.pinned !== undefined) fd.set('pinned', input.pinned ? '1' : '0');
+      if (input.image) fd.set('image', input.image);
+      return request<{ drink: DrinkItem }>('/api/v1/drinks', {
+        method: 'POST',
+        body: fd,
+      });
+    },
+
+    update: (
+      id: string,
+      input: {
+        name: string;
+        description?: string;
+        recipeMd?: string;
+        tags?: string | string[];
+        category?: string | null;
+        subcategory?: string | null;
+        tempOptions?: string[];
+        sugarOptions?: string[];
+        defaultTemp?: string | null;
+        defaultSugar?: string | null;
+        pinned?: boolean;
+        svgImage?: string | null;
+        image?: File | null;
+        removeImage?: boolean;
+      },
+    ) => {
+      if (input.svgImage && !input.image) {
+        return request<{ drink: DrinkItem }>(`/api/v1/drinks/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: input.name,
+            description: input.description,
+            recipeMd: input.recipeMd,
+            tags: Array.isArray(input.tags)
+              ? input.tags
+              : input.tags
+                ? input.tags.split(/\s+/).filter(Boolean)
+                : undefined,
+            category: input.category ?? '',
+            subcategory: input.subcategory ?? '',
+            tempOptions: input.tempOptions,
+            sugarOptions: input.sugarOptions,
+            defaultTemp: input.defaultTemp ?? '',
+            defaultSugar: input.defaultSugar ?? '',
+            pinned: input.pinned,
+            svgImage: input.svgImage,
+            removeImage: input.removeImage,
+          }),
+        });
+      }
+      const fd = new FormData();
+      fd.set('name', input.name);
+      if (input.description !== undefined) fd.set('description', input.description);
+      if (input.recipeMd !== undefined) fd.set('recipeMd', input.recipeMd);
+      if (input.tags !== undefined) {
+        fd.set('tags', Array.isArray(input.tags) ? input.tags.join(' ') : input.tags);
+      }
+      fd.set('category', input.category ?? '');
+      fd.set('subcategory', input.subcategory ?? '');
+      if (input.tempOptions) fd.set('tempOptions', JSON.stringify(input.tempOptions));
+      if (input.sugarOptions) fd.set('sugarOptions', JSON.stringify(input.sugarOptions));
+      if (input.defaultTemp !== undefined) fd.set('defaultTemp', input.defaultTemp ?? '');
+      if (input.defaultSugar !== undefined) fd.set('defaultSugar', input.defaultSugar ?? '');
+      if (input.pinned !== undefined) fd.set('pinned', input.pinned ? '1' : '0');
+      if (input.image) fd.set('image', input.image);
+      if (input.removeImage) fd.set('removeImage', '1');
+      return request<{ drink: DrinkItem }>(`/api/v1/drinks/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: fd,
+      });
+    },
+
+    setStatus: (id: string, status: 'active' | 'archived') =>
+      request<{ ok: boolean }>(`/api/v1/drinks/${encodeURIComponent(id)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }),
+
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/v1/drinks/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  drinkOrders: {
+    list: (params?: {
+      date?: string;
+      mealId?: string;
+      status?: DrinkOrderStatus;
+      limit?: number;
+    }) => request<DrinkOrdersResponse>(`/api/v1/drink-orders${qs(params ?? {})}`),
+
+    create: (body: {
+      drinkId: string;
+      mealId?: string | null;
+      date?: string;
+      temp?: string;
+      sugar?: string;
+      note?: string;
+    }) =>
+      request<{ order: DrinkOrderItem }>('/api/v1/drink-orders', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+
+    update: (
+      id: string,
+      body: {
+        drinkId?: string;
+        temp?: string;
+        sugar?: string;
+        note?: string;
+      },
+    ) =>
+      request<{ order: DrinkOrderItem }>(
+        `/api/v1/drink-orders/${encodeURIComponent(id)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        },
+      ),
+
+    setStatus: (id: string, status: DrinkOrderStatus, makerId?: string | null) =>
+      request<{ order: DrinkOrderItem }>(
+        `/api/v1/drink-orders/${encodeURIComponent(id)}/status`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status, makerId }),
+        },
+      ),
+
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/v1/drink-orders/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  journals: {
+    list: (params?: {
+      section?: JournalSection;
+      city?: string;
+      category?: string;
+      venue?: string;
+      tag?: string;
+      minScore?: number;
+      from?: string;
+      to?: string;
+      q?: string;
+      sort?: 'visited_desc' | 'score_desc' | 'updated_desc';
+      offset?: number;
+      limit?: number;
+    }) => request<ListJournalsResponse>(`/api/v1/journals${qs(params ?? {})}`),
+
+    detail: (id: string) =>
+      request<JournalDetailResponse>(`/api/v1/journals/${encodeURIComponent(id)}`),
+
+    create: (body: {
+      section: JournalSection;
+      title: string;
+      subtitle?: string | null;
+      bodyMd: string;
+      visitedAt?: string;
+      venueName?: string | null;
+      city?: string | null;
+      district?: string | null;
+      cuisineCategory?: string | null;
+      tags?: string[];
+      scoreX10?: number | null;
+      costYuan?: number | string | null;
+      costCents?: number | null;
+      headcount?: number | null;
+      mealId?: string | null;
+      coverMediaId?: string | null;
+      media?: Array<{ mediaId: string; caption?: string | null }>;
+      dishIds?: string[];
+      pinned?: boolean;
+      status?: 'published' | 'draft';
+    }) =>
+      request<JournalDetailResponse>('/api/v1/journals', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+
+    update: (
+      id: string,
+      body: {
+        section?: JournalSection;
+        title?: string;
+        subtitle?: string | null;
+        bodyMd?: string;
+        visitedAt?: string;
+        venueName?: string | null;
+        city?: string | null;
+        district?: string | null;
+        cuisineCategory?: string | null;
+        tags?: string[];
+        scoreX10?: number | null;
+        costYuan?: number | string | null;
+        costCents?: number | null;
+        headcount?: number | null;
+        mealId?: string | null;
+        coverMediaId?: string | null;
+        media?: Array<{ mediaId: string; caption?: string | null }>;
+        dishIds?: string[];
+        pinned?: boolean;
+        status?: 'published' | 'draft';
+      },
+    ) =>
+      request<JournalDetailResponse>(`/api/v1/journals/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+
+    delete: (id: string) =>
+      request<{ ok: boolean }>(`/api/v1/journals/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
   },

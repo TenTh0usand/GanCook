@@ -5,6 +5,10 @@ export type OutCategory = 'meal' | 'drink' | 'dessert' | 'snack';
 export type RoleKind = 'prep' | 'cook' | 'order' | 'clean';
 export type DutyKind = 'prep' | 'cook' | 'clean';
 export type PrepSource = 'bought' | 'fridge' | 'other';
+export type MenuStage = 'formal' | 'prep';
+export type PrepKind = 'wishlist' | 'learning' | 'learned';
+export type JournalSection = 'shijing' | 'shouza';
+export type DrinkOrderStatus = 'ordered' | 'making' | 'done' | 'cancelled';
 export type ReviewMode = 'simple' | 'sci';
 export type FlavorDimKey =
   | 'taste'
@@ -160,16 +164,38 @@ export interface DishCookLogItem {
   createdAt: number;
 }
 
+export interface DishPhotoItem {
+  id: string;
+  dishId: string;
+  imagePath: string;
+  thumbPath: string | null;
+  mediaAssetId: string | null;
+  liveVideoPath: string | null;
+  liveVideoMime: string | null;
+  isCover: boolean;
+  sort: number;
+  createdBy: string | null;
+  createdAt: number;
+  canDelete: boolean;
+}
+
 export interface DishItem {
   id: string;
   name: string;
   description: string | null;
   imagePath: string | null;
+  photos: DishPhotoItem[];
   tags: string[];
   status: 'active' | 'archived';
   category: string | null;
   subcategory: string | null;
   pinned: boolean;
+  menuStage: MenuStage;
+  prepKind: PrepKind | null;
+  recipeMd: string | null;
+  sourceUrl: string | null;
+  promotedBy: string | null;
+  promotedAt: number | null;
   createdBy: string | null;
   createdAt: number;
   cookTotal: number;
@@ -180,6 +206,183 @@ export interface DishItem {
   isNew: boolean;
   canEdit: boolean;
   recentLogs: DishCookLogItem[];
+}
+
+export interface MediaAsset {
+  id: string;
+  kind: 'image' | 'live_photo';
+  imagePath: string;
+  thumbPath: string;
+  liveVideoPath: string | null;
+  liveVideoMime: string | null;
+  liveDurationMs: number | null;
+  width: number | null;
+  height: number | null;
+  sizeBytes: number | null;
+  uploadedBy: string | null;
+  createdAt: number;
+  canDelete: boolean;
+}
+
+export interface DrinkCategoryItem {
+  id: string;
+  name: string;
+  parentId: string | null;
+  badge: string | null;
+  sort: number;
+  createdAt: number;
+  drinkCount: number;
+}
+
+export interface DrinkItem {
+  id: string;
+  name: string;
+  description: string | null;
+  recipeMd: string | null;
+  imagePath: string | null;
+  tags: string[];
+  category: string | null;
+  subcategory: string | null;
+  tempOptions: string[];
+  sugarOptions: string[];
+  defaultTemp: string | null;
+  defaultSugar: string | null;
+  status: 'active' | 'archived';
+  pinned: boolean;
+  createdBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+  orderTotal: number;
+  orderRecent90: number;
+  isNew: boolean;
+  canEdit: boolean;
+}
+
+export interface DrinkOrderItem {
+  id: string;
+  drinkId: string;
+  drinkName: string;
+  drinkImagePath: string | null;
+  userId: string;
+  userName: string;
+  userAvatarPath: string | null;
+  makerId: string | null;
+  makerName: string | null;
+  mealId: string | null;
+  date: string;
+  temp: string | null;
+  sugar: string | null;
+  note: string | null;
+  status: DrinkOrderStatus;
+  createdAt: number;
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+export interface DrinksListResponse {
+  today: string;
+  categories: DrinkCategoryItem[];
+  drinks: DrinkItem[];
+  recentOrders: DrinkOrderItem[];
+}
+
+export interface DrinkOrdersResponse {
+  today: string;
+  orders: DrinkOrderItem[];
+}
+
+export interface JournalMediaItem {
+  id: string;
+  mediaId: string;
+  caption: string | null;
+  sort: number;
+  media: MediaAsset;
+}
+
+export interface JournalDishRef {
+  id: string;
+  name: string;
+  imagePath: string | null;
+  menuStage: MenuStage;
+}
+
+export interface JournalSummary {
+  id: string;
+  section: JournalSection;
+  title: string;
+  subtitle: string | null;
+  excerpt: string;
+  visitedAt: string;
+  venueId: string | null;
+  venueName: string | null;
+  city: string | null;
+  district: string | null;
+  cuisineCategory: string | null;
+  tags: string[];
+  scoreX10: number | null;
+  costCents: number | null;
+  headcount: number | null;
+  mealId: string | null;
+  coverMedia: MediaAsset | null;
+  mediaCount: number;
+  hasLivePhoto: boolean;
+  dishes: JournalDishRef[];
+  pinned: boolean;
+  status: 'published' | 'draft';
+  author: UserSummary | null;
+  createdAt: number;
+  updatedAt: number;
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+export interface JournalDetail extends JournalSummary {
+  bodyMd: string;
+}
+
+export interface SameVenueHistoryItem {
+  id: string;
+  section: JournalSection;
+  title: string;
+  visitedAt: string;
+  scoreX10: number | null;
+  costCents: number | null;
+  coverThumbPath: string | null;
+}
+
+export interface FacetCount {
+  name: string;
+  count: number;
+}
+
+export interface VenueFacet {
+  name: string;
+  visitCount: number;
+}
+
+export interface YearFacet {
+  year: string;
+  count: number;
+}
+
+export interface JournalFacets {
+  cities: FacetCount[];
+  categories: FacetCount[];
+  venues: VenueFacet[];
+  years: YearFacet[];
+}
+
+export interface ListJournalsResponse {
+  total: number;
+  journals: JournalSummary[];
+  facets: JournalFacets;
+}
+
+export interface JournalDetailResponse {
+  journal: JournalDetail;
+  media: JournalMediaItem[];
+  dishes: JournalDishRef[];
+  sameVenueHistory: SameVenueHistoryItem[];
 }
 
 export interface PosterItem {
@@ -237,6 +440,7 @@ export interface PrepData {
 export interface DutySlotState {
   prep: boolean;
   cook: boolean;
+  order?: boolean;
   clean: boolean;
 }
 

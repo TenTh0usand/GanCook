@@ -37,6 +37,10 @@ pub struct BridgeMessageItem {
     pub text: Option<String>,
     pub img_label: Option<String>,
     pub image_slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_group_id: Option<String>,
     pub received_at: i64,
 }
 
@@ -47,6 +51,12 @@ pub struct BridgeImageRef {
     pub slug: String,
     pub orig_path: String,
     pub vision_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_media_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_video_slug: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,8 +113,46 @@ pub fn build_bridge_router(state: Arc<BridgeState>) -> Router {
         .route("/health", get(handle_health))
         .route("/api/batches/ready", get(handle_ready_batches))
         .route("/api/batches/{id}/images/{label}", get(handle_batch_image))
+        .route("/api/batches/{id}/media/{label}", get(handle_batch_raw_media))
         .route("/api/batches/{id}/complete", post(handle_complete_batch))
         .with_state(state)
+}
+
+/// Pair standalone video clips in a batch with adjacent still images (same `media_group_id` or <= 10s apart)
+/// so iPhone Live Photos (photo + MOV) are linked cleanly.
+pub fn detect_live_photo_pairs(messages: &[InboxMessage]) -> std::collections::HashMap<String, String> {
+    let mut pairs = std::collections::HashMap::new();
+    let mut used_videos = std::collections::HashSet::new();
+
+    for img in messages {
+        let Some(ref img_label) = img.img_label else {
+            continue;
+        };
+        if !img_label.starts_with("img#") {
+            continue;
+        }
+        // Prefer same media_group_id first, then nearest timestamp within 10s
+        let matched = messages
+            .iter()
+            .filter(|m| {
+                m.video_path.is_some()
+                    && m.img_label
+                        .as_deref()
+                        .is_some_and(|l| l.starts_with("vid#"))
+                    && !used_videos.contains(&m.id)
+            })
+            .find(|v| {
+                (img.media_group_id.is_some() && img.media_group_id == v.media_group_id)
+                    || (img.received_at - v.received_at).abs() <= 10
+            });
+        if let Some(vid) = matched {
+            if let Some(ref vlabel) = vid.img_label {
+                pairs.insert(label_to_slug(img_label), label_to_slug(vlabel));
+                used_videos.insert(vid.id.clone());
+            }
+        }
+    }
+    pairs
 }
 
 pub fn build_batch_payload(
@@ -113,17 +161,26 @@ pub fn build_batch_payload(
     tz: Tz,
 ) -> BridgeBatchPayload {
     let timeline = format_batch_timeline(messages, tz);
+    let pairs = detect_live_photo_pairs(messages);
     let mut msg_items = Vec::with_capacity(messages.len());
     let mut images = Vec::new();
 
     for m in messages {
         let slug = m.img_label.as_deref().map(label_to_slug);
         if let (Some(label), Some(ref s)) = (&m.img_label, &slug) {
+            let has_raw = m.raw_media_path.is_some() || m.video_path.is_some();
             images.push(BridgeImageRef {
                 label: label.clone(),
                 slug: s.clone(),
                 orig_path: format!("/api/batches/{}/images/{s}?track=orig", batch.id),
                 vision_path: format!("/api/batches/{}/images/{s}?track=vision", batch.id),
+                raw_media_path: if has_raw {
+                    Some(format!("/api/batches/{}/media/{s}", batch.id))
+                } else {
+                    None
+                },
+                media_kind: m.media_kind.clone(),
+                paired_video_slug: pairs.get(s).cloned(),
             });
         }
         msg_items.push(BridgeMessageItem {
@@ -132,6 +189,8 @@ pub fn build_batch_payload(
             text: m.text.clone(),
             img_label: m.img_label.clone(),
             image_slug: slug,
+            media_kind: m.media_kind.clone(),
+            media_group_id: m.media_group_id.clone(),
             received_at: m.received_at,
         });
     }
@@ -283,6 +342,65 @@ async fn handle_batch_image(
     }
 }
 
+async fn handle_batch_raw_media(
+    State(state): State<Arc<BridgeState>>,
+    headers: HeaderMap,
+    Path((batch_id, label)): Path<(String, String)>,
+) -> Response {
+    if let Some(resp) = check_bridge_auth(&headers, state.bridge_secret.as_deref()) {
+        return resp;
+    }
+    let Some(_batch) = state.db.get_batch(&batch_id).ok().flatten() else {
+        return error_json(StatusCode::NOT_FOUND, "BATCH_NOT_FOUND", "Batch not found");
+    };
+    let msgs = state.db.get_batch_messages(&batch_id).unwrap_or_default();
+    let target_slug = label_to_slug(&label);
+    let Some(msg) = msgs.iter().find(|m| {
+        m.img_label
+            .as_deref()
+            .is_some_and(|l| label_to_slug(l) == target_slug)
+    }) else {
+        return error_json(
+            StatusCode::NOT_FOUND,
+            "MEDIA_NOT_FOUND",
+            "Media label not found in batch",
+        );
+    };
+
+    let path = msg
+        .raw_media_path
+        .as_deref()
+        .or(msg.video_path.as_deref())
+        .or(msg.orig_image_path.as_deref());
+    let Some(path) = path else {
+        return error_json(
+            StatusCode::NOT_FOUND,
+            "MEDIA_MISSING",
+            "No cached raw media available",
+        );
+    };
+    let lower = path.to_ascii_lowercase();
+    let mime = if lower.ends_with(".mov") {
+        "video/quicktime"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    };
+    match std::fs::read(path) {
+        Ok(bytes) => (StatusCode::OK, [(CONTENT_TYPE, mime)], bytes).into_response(),
+        Err(e) => error_json(
+            StatusCode::NOT_FOUND,
+            "MEDIA_UNAVAILABLE",
+            &format!("Cached raw media unavailable: {e}"),
+        ),
+    }
+}
+
 async fn handle_complete_batch(
     State(state): State<Arc<BridgeState>>,
     headers: HeaderMap,
@@ -425,6 +543,10 @@ pub fn label_to_slug(raw: &str) -> String {
         format!("img{num}")
     } else if let Some(num) = cleaned.strip_prefix("img_") {
         format!("img{num}")
+    } else if let Some(num) = cleaned.strip_prefix("vid#") {
+        format!("vid{num}")
+    } else if let Some(num) = cleaned.strip_prefix("vid_") {
+        format!("vid{num}")
     } else if let Some(num) = cleaned.strip_prefix('#') {
         format!("img{num}")
     } else if !cleaned.is_empty() && cleaned.chars().all(|c| c.is_ascii_digit()) {

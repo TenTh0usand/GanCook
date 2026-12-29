@@ -1509,12 +1509,15 @@ pub fn toggle_order_core(
     }
 
     let dish_exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM dishes WHERE id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM dishes WHERE id = ?1 AND status = 'active' AND menu_stage = 'formal')",
         params![dish_id],
         |r| r.get(0),
     )?;
     if !dish_exists {
-        return Err(AppError::not_found("DISH_NOT_FOUND", "Dish not found"));
+        return Err(AppError::not_found(
+            "DISH_NOT_FOUND",
+            "Formal active dish not found",
+        ));
     }
 
     let existing: Option<String> = conn
