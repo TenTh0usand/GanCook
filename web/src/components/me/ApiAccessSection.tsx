@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   CheckIcon,
   ChevronRightIcon,
   ClipboardListIcon,
   PlusIcon,
   RefreshCwIcon,
+  SecretEyeIcon as AnimatedSecretEyeIcon,
   ShieldIcon,
   SparklesIcon,
   Trash2Icon,
@@ -29,7 +30,7 @@ import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { cn, type TranslateFn } from '@/lib/format';
-import { DURATIONS, EASINGS, SPRINGS } from '@/lib/motion';
+import { DURATIONS, EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import type {
   AgentAuditLogItem,
   ScopedApiTokenItem,
@@ -102,41 +103,7 @@ export function maskSecretToken(secret: string): string {
 }
 
 export function SecretEyeIcon({ revealed }: { revealed: boolean }) {
-  if (revealed) {
-    return (
-      <svg
-        width="15"
-        height="15"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-        <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-        <line x1="2" y1="2" x2="22" y2="22" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
+  return <AnimatedSecretEyeIcon revealed={revealed} size={15} />;
 }
 
 export function normalizeTokenPreset(raw?: string | null): TokenPreset {
@@ -241,7 +208,7 @@ export function ApiAccessSection() {
   const { timezone, user, familyName } = useApp();
   const { locale, t } = useI18n();
   const toast = useToast();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useLiveReducedMotion();
   const createBtnHover = useIconHover<HTMLButtonElement>();
 
   const [tokens, setTokens] = useState<ScopedApiTokenItem[]>([]);
@@ -559,7 +526,7 @@ export function ApiAccessSection() {
               className="shrink-0 px-4 text-[14px]"
               leadingIcon={<PlusIcon ref={createBtnHover.ref} size={15} />}
               onClick={openCreateSheet}
-              {...createBtnHover.triggerProps}
+              {...createBtnHover.activationProps}
             >
               {t('agent.createBtn')}
             </Button>
@@ -642,9 +609,12 @@ export function ApiAccessSection() {
                           : 'Reveal token'
                     }
                     onClick={() => setRevealSecret((v) => !v)}
-                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]"
+                    className="group/eye inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]"
                   >
-                    <span className="inline-flex h-[36px] items-center gap-1.5 rounded-full border border-hairline bg-surface-muted/75 px-3.5 text-[12.5px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink">
+                    <span
+                      data-press-inner="true"
+                      className="inline-flex h-[36px] items-center gap-1.5 rounded-full border border-hairline bg-surface-muted/75 px-3.5 text-[12.5px] font-medium text-ink-secondary transition-[border-color,color,transform,scale] duration-100 ease-[var(--ease-out)] group-hover/eye:border-hairline-strong group-hover/eye:text-ink group-active/eye:scale-[0.94] motion-reduce:group-active/eye:scale-100"
+                    >
                       <SecretEyeIcon revealed={revealSecret} />
                       <span>
                         {revealSecret
@@ -804,7 +774,19 @@ export function ApiAccessSection() {
                     data-api-snippet-preview="true"
                     className="max-h-64 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-relaxed text-[var(--ink-on-dark)]"
                   >
-                    <code>{displayedSnippet}</code>
+                    <m.code
+                      key={`snippet-${connectTab}`}
+                      initial={reduceMotion ? false : { opacity: 0.72, y: 3 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={
+                        reduceMotion
+                          ? { duration: 0.08 }
+                          : { duration: 0.15, ease: EASINGS.out }
+                      }
+                      className="block"
+                    >
+                      {displayedSnippet}
+                    </m.code>
                   </pre>
                 </div>
               </div>
@@ -832,7 +814,7 @@ export function ApiAccessSection() {
             >
               <RefreshCwIcon
                 size={15}
-                className={cn(refreshing && 'animate-spin')}
+                className={cn(refreshing && 'animate-spin motion-reduce:animate-none')}
               />
             </button>
           </div>

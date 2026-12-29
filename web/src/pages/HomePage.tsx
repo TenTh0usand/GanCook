@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowRightIcon,
   ChevronRightIcon,
   MoonIcon,
   PlusIcon,
   ShoppingBasketIcon,
   StoreIcon,
   SunIcon,
+  useIconHover,
 } from '@/components/icons';
 import { BowlMark, RiceBowlArt, SteamBowlIcon } from '@/components/illustrations/KitchenArt';
 import { CreateMealSheet } from '@/components/meals/CreateMealSheet';
@@ -70,27 +72,13 @@ function MealSymbol({ meal }: { meal: MealListItem }) {
   return <SunIcon size={23} strokeWidth={1.8} />;
 }
 
-function ArrowRightGlyph() {
-  return (
-    <svg
-      width={16}
-      height={16}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 12h16m-6-6 6 6-6 6" />
-    </svg>
-  );
-}
-
 export default function HomePage() {
   const { today, timezone, bootstrap } = useApp();
   const { locale, t } = useI18n();
+  const heroPlus = useIconHover<HTMLButtonElement>();
+  const emptyCtaArrow = useIconHover<HTMLButtonElement>();
+  const heroCtaArrow = useIconHover<HTMLAnchorElement>();
+  const detailsChev = useIconHover<HTMLAnchorElement>();
 
   const [homeMeals, setHomeMeals] = useState<MealListItem[]>([]);
   const [recentMeals, setRecentMeals] = useState<MealListItem[]>([]);
@@ -242,11 +230,17 @@ export default function HomePage() {
             </p>
             <button
               type="button"
+              {...emptyCtaArrow.activationProps}
               onClick={() => setCreateOpen(true)}
-              className="mt-6 inline-flex min-h-[43px] cursor-pointer items-center gap-1.5 rounded-full bg-[var(--hero-art-btn-bg)] px-4 text-[15px] font-semibold text-[var(--hero-art-btn-fg)] transition-transform duration-150 active:scale-[0.97]"
+              className="group/hcta mt-6 inline-flex min-h-[44px] cursor-pointer items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             >
-              <span>{t('home.openMeal')}</span>
-              <ArrowRightGlyph />
+              <span
+                data-press-inner="true"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--hero-art-btn-bg)] px-4 text-[15px] font-semibold text-[var(--hero-art-btn-fg)] transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/hcta:scale-[0.97] motion-reduce:transition-none motion-reduce:group-active/hcta:scale-100"
+              >
+                <span>{t('home.openMeal')}</span>
+                <ArrowRightIcon ref={emptyCtaArrow.ref} size={16} strokeWidth={2.2} />
+              </span>
             </button>
           </div>
         </section>
@@ -285,15 +279,21 @@ export default function HomePage() {
               <button
                 type="button"
                 aria-label={t('home.openMeal')}
+                {...heroPlus.activationProps}
                 onClick={() => setCreateOpen(true)}
-                className={cn(
-                  'ml-auto grid size-11 cursor-pointer place-items-center rounded-full border transition-[transform,background-color] duration-150 active:scale-95',
-                  showPhoto
-                    ? 'border-white/35 bg-black/42 backdrop-blur-md shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] hover:bg-black/55'
-                    : 'border-white/60 bg-white/60 hover:bg-white/80 dark:border-white/18 dark:bg-white/12 dark:hover:bg-white/20',
-                )}
+                className="group/hplus ml-auto grid size-11 cursor-pointer place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
               >
-                <PlusIcon size={22} strokeWidth={2} />
+                <span
+                  data-press-inner="true"
+                  className={cn(
+                    'grid size-11 place-items-center rounded-full border transition-[transform,scale,background-color] duration-100 ease-[var(--ease-out)] group-active/hplus:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/hplus:scale-100',
+                    showPhoto
+                      ? 'border-white/35 bg-black/42 backdrop-blur-md shadow-[inset_0_0_0_1px_rgba(255,255,255,0.12)] group-hover/hplus:bg-black/55'
+                      : 'border-white/60 bg-white/60 group-hover/hplus:bg-white/80 dark:border-white/18 dark:bg-white/12 dark:group-hover/hplus:bg-white/20',
+                  )}
+                >
+                  <PlusIcon ref={heroPlus.ref} size={22} strokeWidth={2} />
+                </span>
               </button>
             </div>
 
@@ -330,23 +330,29 @@ export default function HomePage() {
               {heroActionHref && (
                 <Link
                   to={heroActionHref}
-                  className={cn(
-                    'inline-flex min-h-[49px] shrink-0 items-center gap-2.5 rounded-full pr-1.5 pl-[18px] text-[16px] font-semibold transition-transform duration-150 active:scale-[0.97]',
-                    showPhoto
-                      ? 'bg-[#fffefa] text-[#221d16] text-shadow-none hover:bg-white'
-                      : 'bg-[var(--hero-art-btn-bg)] text-[var(--hero-art-btn-fg)]',
-                  )}
+                  {...heroCtaArrow.activationProps}
+                  className="group/heroact inline-flex min-h-[49px] shrink-0 items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
                 >
-                  {heroActionLabel}
                   <span
+                    data-press-inner="true"
                     className={cn(
-                      'grid size-9 place-items-center rounded-full',
+                      'inline-flex min-h-[49px] items-center gap-2.5 rounded-full pr-1.5 pl-[18px] text-[16px] font-semibold transition-[transform,scale,background-color] duration-100 ease-[var(--ease-out)] group-active/heroact:scale-[0.97] motion-reduce:transition-none motion-reduce:group-active/heroact:scale-100',
                       showPhoto
-                        ? 'bg-[var(--gc-orange-light)] text-white'
-                        : 'bg-brand text-brand-fg',
+                        ? 'bg-[#fffefa] text-[#221d16] text-shadow-none group-hover/heroact:bg-white'
+                        : 'bg-[var(--hero-art-btn-bg)] text-[var(--hero-art-btn-fg)]',
                     )}
                   >
-                    <ArrowRightGlyph />
+                    {heroActionLabel}
+                    <span
+                      className={cn(
+                        'grid size-9 place-items-center rounded-full',
+                        showPhoto
+                          ? 'bg-[var(--gc-orange-light)] text-white'
+                          : 'bg-brand text-brand-fg',
+                      )}
+                    >
+                      <ArrowRightIcon ref={heroCtaArrow.ref} size={16} strokeWidth={2.2} />
+                    </span>
                   </span>
                 </Link>
               )}
@@ -376,10 +382,11 @@ export default function HomePage() {
                 <Link
                   to={`/meals/${featuredMeal.id}`}
                   data-home-link="meal-details"
+                  {...detailsChev.activationProps}
                   className="-my-1.5 -mr-[8px] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-0.5 rounded-[10px] px-2 text-[14px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
                 >
                   <span>{locale === 'en' ? 'Meal details' : '饭局详情'}</span>
-                  <ChevronRightIcon size={15} strokeWidth={2} />
+                  <ChevronRightIcon ref={detailsChev.ref} size={15} strokeWidth={2} />
                 </Link>
               </div>
 
@@ -442,10 +449,19 @@ export default function HomePage() {
                 <Link
                   to="/meals"
                   data-home-link="all-meals"
-                  className="-my-1.5 -mr-[8px] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-0.5 rounded-[10px] px-2 text-[14px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                  className="group/all -my-1.5 -mr-[8px] inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-end gap-0.5 rounded-[10px] px-2 text-[14px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
                 >
-                  <span>{locale === 'en' ? 'All' : '全部'}</span>
-                  <ChevronRightIcon size={15} strokeWidth={2} />
+                  <span
+                    data-press-inner="true"
+                    className="inline-flex items-center gap-0.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/all:scale-[0.94] motion-reduce:group-active/all:scale-100"
+                  >
+                    <span>{locale === 'en' ? 'All' : '全部'}</span>
+                    <ChevronRightIcon
+                      size={15}
+                      strokeWidth={2}
+                      className="transition-transform duration-150 ease-[var(--ease-out)] group-hover/all:translate-x-[2px] motion-reduce:group-hover/all:translate-x-0"
+                    />
+                  </span>
                 </Link>
               </div>
 

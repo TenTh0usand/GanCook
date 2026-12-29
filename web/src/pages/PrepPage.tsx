@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, m, useIsPresent } from 'motion/react';
 import { PageHeader } from '@/components/AppShell';
-import { PlusIcon, Trash2Icon } from '@/components/icons';
+import { ChevronDownIcon, PlusIcon, Trash2Icon, useIconHover } from '@/components/icons';
 import { GroceryBagArt, TomatoArt } from '@/components/illustrations/KitchenArt';
 import { PrepFormSheet } from '@/components/prep/PrepFormSheet';
 import {
@@ -15,16 +16,9 @@ import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
 import { cn, shiftDateYMD, uploadUrl } from '@/lib/format';
+import { EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { MEAL_TYPES } from '@/lib/roles';
 import type { MealType, PrepData, PrepLogItem } from '@/lib/types';
-
-function ChevronDownMini() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
 
 function splitYuanParts(cents: number): { whole: string; frac: string; full: string } {
   const safe = Number.isFinite(cents) ? Math.max(0, Math.round(cents)) : 0;
@@ -63,10 +57,82 @@ function buildWeekStrip(anchorDate: string, locale: 'zh' | 'en') {
   });
 }
 
+function PrepInlineConfirmGuard({
+  logId,
+  deleting,
+  reduce,
+  cancelLabel,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}: {
+  logId: string;
+  deleting: boolean;
+  reduce: boolean;
+  cancelLabel: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const isPresent = useIsPresent();
+  const ref = useRef<HTMLSpanElement>(null);
+  const locked = !isPresent || deleting;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) el.inert = !isPresent;
+  }, [isPresent]);
+
+  return (
+    <span
+      ref={ref}
+      className={cn('inline-flex items-center gap-1', !isPresent && 'pointer-events-none')}
+    >
+      <button
+        type="button"
+        data-prep-log-cancel={logId}
+        disabled={locked}
+        onClick={onCancel}
+        className="group/plc -my-2 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-2 text-[13px] text-ink-muted transition-colors hover:text-ink disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+      >
+        <span
+          data-press-inner="true"
+          className={cn(
+            'inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+            !reduce && 'group-active/plc:scale-[0.94] motion-reduce:group-active/plc:scale-100',
+          )}
+        >
+          {cancelLabel}
+        </span>
+      </button>
+      <button
+        type="button"
+        data-prep-log-confirm={logId}
+        disabled={locked}
+        onClick={onConfirm}
+        className="group/plok -my-2 -mr-2 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-2 text-[13px] font-semibold text-danger transition-colors hover:bg-danger-bg disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+      >
+        <span
+          data-press-inner="true"
+          className={cn(
+            'inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+            !reduce && 'group-active/plok:scale-[0.94] motion-reduce:group-active/plok:scale-100',
+          )}
+        >
+          {confirmLabel}
+        </span>
+      </button>
+    </span>
+  );
+}
+
 export default function PrepPage() {
   const { today } = useApp();
   const { locale, t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
+  const mobPlus = useIconHover<HTMLButtonElement>();
+  const deskPlus = useIconHover<HTMLButtonElement>();
   const dateInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedDate, setSelectedDate] = useState<string>(today);
@@ -78,7 +144,23 @@ export default function PrepPage() {
   const [editingLog, setEditingLog] = useState<PrepLogItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const confirmDeleteIdRef = useRef<string | null>(null);
+  const deletingIdRef = useRef(false);
+  const restoreFocusLogIdRef = useRef<string | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  const openConfirmDeleteLog = (logId: string) => {
+    restoreFocusLogIdRef.current = null;
+    confirmDeleteIdRef.current = logId;
+    setConfirmDeleteId(logId);
+  };
+
+  const cancelConfirmDeleteLog = () => {
+    const prevId = confirmDeleteIdRef.current;
+    confirmDeleteIdRef.current = null;
+    restoreFocusLogIdRef.current = prevId;
+    setConfirmDeleteId(null);
+  };
 
   const loadPrep = useCallback(
     async (targetDate: string) => {
@@ -161,15 +243,19 @@ export default function PrepPage() {
   };
 
   const handleDeleteLog = async (logId: string) => {
+    if (confirmDeleteIdRef.current !== logId || deletingIdRef.current) return;
+    deletingIdRef.current = true;
     setDeletingId(logId);
     try {
       await api.prep.delete(logId);
+      confirmDeleteIdRef.current = null;
       setConfirmDeleteId(null);
       toast.success(t('common.delete'));
       await loadPrep(selectedDate);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('err.network'));
     } finally {
+      deletingIdRef.current = false;
       setDeletingId(null);
     }
   };
@@ -198,7 +284,7 @@ export default function PrepPage() {
             className="inline-flex cursor-pointer items-center gap-0.5 text-[14px] text-ink-muted hover:text-ink"
           >
             <span>{formatMonthLabel(selectedDate, locale)}</span>
-            <ChevronDownMini />
+            <ChevronDownIcon size={14} strokeWidth={2} />
           </button>
         }
         right={
@@ -207,54 +293,77 @@ export default function PrepPage() {
               <button
                 type="button"
                 aria-label={t('prep.add')}
+                {...mobPlus.activationProps}
                 onClick={openCreate}
-                className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] lg:hidden"
+                className="group/pplus inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] lg:hidden"
               >
-                <PlusIcon size={22} strokeWidth={2} />
+                <span
+                  data-press-inner="true"
+                  className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted transition-[transform,scale,background-color] duration-100 ease-[var(--ease-out)] group-hover/pplus:bg-surface-hover group-active/pplus:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/pplus:scale-100"
+                >
+                  <PlusIcon ref={mobPlus.ref} size={22} strokeWidth={2} />
+                </span>
               </button>
               <button
                 type="button"
+                {...deskPlus.activationProps}
                 onClick={openCreate}
-                className="hidden h-[44px] cursor-pointer items-center gap-1.5 rounded-[14px] bg-action px-5 text-[15px] font-semibold text-action-fg transition-transform duration-150 hover:bg-action-hover active:scale-[0.97] lg:inline-flex"
+                className="group/pplusd hidden h-[44px] cursor-pointer items-center rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] lg:inline-flex"
               >
-                <PlusIcon size={17} strokeWidth={2.2} />
-                <span>{locale === 'en' ? 'Add prep' : '记一笔'}</span>
+                <span
+                  data-press-inner="true"
+                  className="inline-flex h-[44px] items-center gap-1.5 rounded-[14px] bg-action px-5 text-[15px] font-semibold text-action-fg transition-[transform,scale,background-color] duration-100 ease-[var(--ease-out)] group-hover/pplusd:bg-action-hover group-active/pplusd:scale-[0.97] motion-reduce:transition-none motion-reduce:group-active/pplusd:scale-100"
+                >
+                  <PlusIcon ref={deskPlus.ref} size={17} strokeWidth={2.2} />
+                  <span>{locale === 'en' ? 'Add prep' : '记一笔'}</span>
+                </span>
               </button>
             </>
           ) : undefined
         }
       />
 
-      {/* 7-Day Horizontal Week Strip (shots/02.png & 03.png) */}
-      <div className="flex items-center justify-between">
-        {weekDays.map((d) => {
-          const active = d.ymd === selectedDate;
-          const isFuture = d.ymd > effectiveToday;
-          return (
-            <button
-              key={d.ymd}
-              type="button"
-              disabled={isFuture}
-              aria-current={active ? 'date' : undefined}
-              onClick={() => setSafeDate(d.ymd)}
-              className={cn(
-                'flex w-[44px] cursor-pointer flex-col items-center gap-[7px] py-1 transition-opacity',
-                'disabled:cursor-default disabled:opacity-60',
-              )}
-            >
-              <span className="text-[13px] text-ink-muted">{d.weekday}</span>
-              <strong
+      {/* 7-Day Horizontal Week Strip with independent LayoutGroup + layoutId slider (280ms) */}
+      <LayoutGroup id="prep-week-strip">
+        <div className="flex items-center justify-between" data-prep-week-strip="true">
+          {weekDays.map((d) => {
+            const active = d.ymd === selectedDate;
+            const isFuture = d.ymd > effectiveToday;
+            return (
+              <button
+                key={d.ymd}
+                type="button"
+                data-prep-day={d.ymd}
+                disabled={isFuture}
+                aria-current={active ? 'date' : undefined}
+                onClick={() => setSafeDate(d.ymd)}
                 className={cn(
-                  'grid size-[36px] place-items-center rounded-full text-[16px] font-semibold transition-colors',
-                  active ? 'bg-action text-action-fg' : 'border border-hairline text-ink hover:bg-surface-muted',
+                  'group/pday flex w-[44px] cursor-pointer flex-col items-center gap-[7px] py-1 transition-opacity',
+                  'disabled:cursor-default disabled:opacity-60',
                 )}
               >
-                {d.dayNum}
-              </strong>
-            </button>
-          );
-        })}
-      </div>
+                <span className="text-[13px] text-ink-muted">{d.weekday}</span>
+                <strong
+                  className={cn(
+                    'relative grid size-[36px] place-items-center rounded-full text-[16px] font-semibold transition-colors',
+                    active ? 'text-action-fg' : 'border border-hairline text-ink group-hover/pday:bg-surface-muted',
+                  )}
+                >
+                  {active && (
+                    <m.span
+                      data-prep-day-pill="true"
+                      layoutId="prep-active-day-pill"
+                      transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+                      className="absolute inset-0 rounded-full bg-action"
+                    />
+                  )}
+                  <span className="relative z-10">{d.dayNum}</span>
+                </strong>
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
 
       {loading ? (
         <div className="mt-7 space-y-5">
@@ -307,7 +416,13 @@ export default function PrepPage() {
             </div>
           </section>
 
-          {/* Empty State with Hand-Drawn GroceryBagArt & Single Primary Action (shots/03.png) */}
+          {/* Empty State or Receipt-Style Flat List (150ms fade on date switch; amounts above stay completely static) */}
+          <m.div
+            key={`prep-list-${selectedDate}`}
+            initial={reduce ? false : { opacity: 0.85, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+          >
           {groupedLogs.length === 0 ? (
             <EmptyState
               className="mt-4 py-8"
@@ -359,45 +474,87 @@ export default function PrepPage() {
                               </span>
                             )}
 
-                            {log.canEdit &&
-                              (isConfirming ? (
-                                <span className="inline-flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={deletingId === log.id}
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="cursor-pointer text-[13px] text-ink-muted hover:text-ink"
+                            {log.canEdit && (
+                              <AnimatePresence mode="wait" initial={false}>
+                                {isConfirming ? (
+                                  <m.span
+                                    key="confirm"
+                                    initial={reduce ? { opacity: 0 } : { opacity: 0, x: 6 }}
+                                    animate={{ opacity: 1, x: 0 }}
+                                    exit={reduce ? { opacity: 0 } : { opacity: 0, x: 6 }}
+                                    transition={
+                                      reduce
+                                        ? { duration: 0.08 }
+                                        : { duration: 0.14, ease: EASINGS.out }
+                                    }
+                                    className="inline-flex items-center"
                                   >
-                                    {t('common.cancel')}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={deletingId === log.id}
-                                    onClick={() => void handleDeleteLog(log.id)}
-                                    className="cursor-pointer text-[13px] font-semibold text-danger"
+                                    <PrepInlineConfirmGuard
+                                      logId={log.id}
+                                      deleting={deletingId === log.id}
+                                      reduce={reduce}
+                                      cancelLabel={t('common.cancel')}
+                                      confirmLabel={t('common.confirm')}
+                                      onCancel={cancelConfirmDeleteLog}
+                                      onConfirm={() => void handleDeleteLog(log.id)}
+                                    />
+                                  </m.span>
+                                ) : (
+                                  <m.span
+                                    key="actions"
+                                    initial={reduce ? { opacity: 0 } : { opacity: 0, x: -4 }}
+                                    animate={{ opacity: 1, x: 0 }}
+                                    exit={reduce ? { opacity: 0 } : { opacity: 0, x: -4 }}
+                                    transition={
+                                      reduce
+                                        ? { duration: 0.08 }
+                                        : { duration: 0.14, ease: EASINGS.exit }
+                                    }
+                                    className="inline-flex items-center gap-0.5"
                                   >
-                                    {t('common.confirm')}
-                                  </button>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEdit(log)}
-                                    className="cursor-pointer text-[13px] text-ink-muted hover:text-ink"
-                                  >
-                                    {locale === 'en' ? 'Edit' : '修改'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    aria-label={t('common.delete')}
-                                    onClick={() => setConfirmDeleteId(log.id)}
-                                    className="cursor-pointer text-ink-muted hover:text-danger"
-                                  >
-                                    <Trash2Icon size={14} />
-                                  </button>
-                                </span>
-                              ))}
+                                    <button
+                                      type="button"
+                                      data-prep-log-edit={log.id}
+                                      onClick={() => openEdit(log)}
+                                      className="group/ple -my-2 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-2 text-[13px] text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                                    >
+                                      <span
+                                        data-press-inner="true"
+                                        className={cn(
+                                          'inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+                                          !reduce && 'group-active/ple:scale-[0.94] motion-reduce:group-active/ple:scale-100',
+                                        )}
+                                      >
+                                        {locale === 'en' ? 'Edit' : '修改'}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      ref={(el) => {
+                                        if (el && restoreFocusLogIdRef.current === log.id) {
+                                          restoreFocusLogIdRef.current = null;
+                                          el.focus({ preventScroll: true });
+                                        }
+                                      }}
+                                      data-prep-log-delete={log.id}
+                                      aria-label={t('common.delete')}
+                                      onClick={() => openConfirmDeleteLog(log.id)}
+                                      className="group/pld -my-2 -mr-2 inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-danger-bg/60 hover:text-danger focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                                    >
+                                      <span
+                                        data-press-inner="true"
+                                        className={cn(
+                                          'inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+                                          !reduce && 'group-active/pld:scale-[0.94] motion-reduce:group-active/pld:scale-100',
+                                        )}
+                                      >
+                                        <Trash2Icon size={15} />
+                                      </span>
+                                    </button>
+                                  </m.span>
+                                )}
+                              </AnimatePresence>
+                            )}
                           </div>
                         </div>
 
@@ -480,6 +637,7 @@ export default function PrepPage() {
               ))}
             </div>
           )}
+          </m.div>
         </>
       )}
 

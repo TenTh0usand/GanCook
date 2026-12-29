@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { XIcon } from '@/components/icons';
 import { cn } from '@/lib/format';
-import { prefersReducedMotion } from '@/lib/motion';
+import { CSS_EASINGS, prefersReducedMotion, subscribeReducedMotion } from '@/lib/motion';
 import { useT } from '@/i18n';
 
 export interface DialogSheetProps {
@@ -105,6 +105,8 @@ export function DialogSheet({
   const prevFocusRef = useRef<HTMLElement | null>(null);
   const closedOnceRef = useRef(false);
   const reboundTimerRef = useRef<number | null>(null);
+  const dismissDragDyRef = useRef(0);
+  const dragCloseAnimRef = useRef<Animation | null>(null);
 
   const titleId = useId();
   const descId = useId();
@@ -166,10 +168,14 @@ export function DialogSheet({
     if (open) {
       closedOnceRef.current = false;
       dragRef.current = null;
+      dismissDragDyRef.current = 0;
+      dragCloseAnimRef.current?.cancel();
+      dragCloseAnimRef.current = null;
       closingShieldPointersRef.current.clear();
       pendingCloseAfterPointerRef.current = null;
       clearDragStyles();
       dialog.removeAttribute('data-closing');
+      dialog.removeAttribute('data-drag-closing');
 
       // Cancel any in-flight close animation so rapid close -> reopen never clips or closes
       if (typeof dialog.getAnimations === 'function') {
@@ -195,12 +201,16 @@ export function DialogSheet({
         if (gen !== openGenRef.current || openRef.current) return;
         pendingCloseAfterPointerRef.current = null;
         closingShieldPointersRef.current.clear();
+        dismissDragDyRef.current = 0;
+        dragCloseAnimRef.current?.cancel();
+        dragCloseAnimRef.current = null;
         if (shieldSafetyTimerRef.current !== null) {
           window.clearTimeout(shieldSafetyTimerRef.current);
           shieldSafetyTimerRef.current = null;
         }
         if (dialog.open) dialog.close();
         dialog.removeAttribute('data-closing');
+        dialog.removeAttribute('data-drag-closing');
         clearDragStyles();
         if (hasScrollLockRef.current) {
           unlockBackgroundScroll();
@@ -228,16 +238,54 @@ export function DialogSheet({
       };
 
       if (dialog.open) {
-        clearDragStyles();
-        dialog.setAttribute('data-closing', 'true');
-        const anims =
-          !prefersReducedMotion() && typeof dialog.getAnimations === 'function'
-            ? dialog.getAnimations()
-            : [];
-        if (anims.length > 0) {
-          Promise.allSettled(anims.map((a) => a.finished)).finally(settleCloseWhenPointerClear);
+        const startDragDy = dismissDragDyRef.current;
+        dismissDragDyRef.current = 0;
+        const surface = surfaceRef.current;
+
+        if (
+          startDragDy > 0 &&
+          surface &&
+          !prefersReducedMotion() &&
+          typeof surface.animate === 'function'
+        ) {
+          // Continue sliding smoothly from the finger's release position without snapping back to y=0.
+          // Single-owner rule: surface owns the slide transform; dialog only fades ::backdrop.
+          surface.removeAttribute('data-dragging');
+          surface.style.transition = 'none';
+          dialog.setAttribute('data-drag-closing', 'true');
+          dialog.setAttribute('data-closing', 'true');
+
+          const targetY = Math.max(surface.offsetHeight + 24, window.innerHeight * 0.65);
+          const remainRatio = Math.max(0.35, Math.min(1, (targetY - startDragDy) / Math.max(1, targetY)));
+          const durMs = Math.round(320 * remainRatio);
+
+          const slideAnim = surface.animate(
+            [
+              { transform: `translate3d(0, ${startDragDy}px, 0)`, opacity: 1 },
+              { transform: `translate3d(0, ${targetY}px, 0)`, opacity: 0.96 },
+            ],
+            { duration: Math.max(140, durMs), easing: CSS_EASINGS.exit, fill: 'forwards' },
+          );
+          dragCloseAnimRef.current = slideAnim;
+
+          const dialogAnims =
+            typeof dialog.getAnimations === 'function' ? dialog.getAnimations() : [];
+          Promise.allSettled([slideAnim.finished, ...dialogAnims.map((a) => a.finished)]).finally(
+            settleCloseWhenPointerClear,
+          );
         } else {
-          settleCloseWhenPointerClear();
+          clearDragStyles();
+          dialog.removeAttribute('data-drag-closing');
+          dialog.setAttribute('data-closing', 'true');
+          const anims =
+            !prefersReducedMotion() && typeof dialog.getAnimations === 'function'
+              ? dialog.getAnimations()
+              : [];
+          if (anims.length > 0) {
+            Promise.allSettled(anims.map((a) => a.finished)).finally(settleCloseWhenPointerClear);
+          } else {
+            settleCloseWhenPointerClear();
+          }
         }
       } else {
         finishClose();
@@ -245,9 +293,18 @@ export function DialogSheet({
     }
   }, [open, clearDragStyles]);
 
-  // Safety cleanup on unmount
+  // Safety cleanup on unmount & live reduced-motion change
   useEffect(() => {
+    const unsub = subscribeReducedMotion((reduced) => {
+      if (reduced && dragCloseAnimRef.current) {
+        dragCloseAnimRef.current.cancel();
+        dragCloseAnimRef.current = null;
+      }
+    });
     return () => {
+      unsub();
+      dragCloseAnimRef.current?.cancel();
+      dragCloseAnimRef.current = null;
       if (reboundTimerRef.current !== null) {
         window.clearTimeout(reboundTimerRef.current);
       }
@@ -471,8 +528,12 @@ export function DialogSheet({
       (drag.dy >= DISMISS_DISTANCE_PX ||
         (drag.dy >= DISMISS_FLICK_MIN_PX && vy >= DISMISS_FLICK_VELOCITY));
 
-    if (shouldDismiss && requestClose()) {
-      return;
+    if (shouldDismiss) {
+      dismissDragDyRef.current = drag.dy;
+      if (requestClose()) {
+        return;
+      }
+      dismissDragDyRef.current = 0;
     }
     springBack();
   };
@@ -542,11 +603,15 @@ export function DialogSheet({
             {showCloseButton && (
               <button
                 type="button"
+                data-sheet-close="true"
                 onClick={() => requestClose()}
                 aria-label={t('common.close')}
-                className="-mr-0.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                className="group/close -mr-0.5 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
               >
-                <span className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted">
+                <span
+                  data-press-inner="true"
+                  className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/close:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/close:scale-100"
+                >
                   <XIcon size={18} strokeWidth={2} />
                 </span>
               </button>

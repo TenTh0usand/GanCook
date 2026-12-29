@@ -1,10 +1,79 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { m } from 'motion/react';
 import { cn } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
+
+/**
+ * Shared entrance + single restrained idle flourish for hand-drawn KitchenArt:
+ * - Entrance: 280ms opacity 0->1 + y 4->0 (out curve)
+ * - Idle: ONE gentle 1.8s sway (±2deg) or breathe (1->1.012->1) when in viewport,
+ *   auto-paused when scrolled offscreen via IntersectionObserver.
+ * - Reduced motion: completely static, immediate opacity 1.
+ */
+function useArtMotion(idleKind: 'sway' | 'breathe' | 'none') {
+  const reduce = useLiveReducedMotion();
+  const ref = useRef<SVGSVGElement>(null);
+  const [inView, setInView] = useState(true);
+  const [idlePlayed, setIdlePlayed] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setInView(entry.isIntersecting);
+      },
+      { threshold: 0.15 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (reduce || idleKind === 'none' || !inView || idlePlayed) return;
+    const timer = window.setTimeout(() => setIdlePlayed(true), 320);
+    return () => window.clearTimeout(timer);
+  }, [idleKind, idlePlayed, inView, reduce]);
+
+  if (reduce) {
+    return {
+      ref,
+      initial: false as const,
+      animate: { opacity: 1, y: 0, rotate: 0, scale: 1 },
+      transition: { duration: 0 },
+    };
+  }
+
+  const idleActive = idleKind !== 'none' && inView && idlePlayed;
+  return {
+    ref,
+    initial: { opacity: 0, y: 4 },
+    animate: idleActive
+      ? idleKind === 'sway'
+        ? { opacity: 1, y: 0, rotate: [0, -2, 2, 0] }
+        : { opacity: 1, y: 0, scale: [1, 1.012, 1] }
+      : { opacity: 1, y: 0, rotate: 0, scale: 1 },
+    transition: idleActive
+      ? {
+          opacity: { duration: 0.28, ease: EASINGS.out },
+          y: { duration: 0.28, ease: EASINGS.out },
+          rotate: { duration: 1.8, ease: 'easeInOut' as const },
+          scale: { duration: 1.8, ease: 'easeInOut' as const },
+        }
+      : { duration: 0.28, ease: EASINGS.out },
+  };
+}
 
 /** Minimal GanCook bowl brand mark (transparent rim gap works over photos, gradients & sidebars) */
 export function BowlMark({ className, size = 30 }: { className?: string; size?: number }) {
+  const art = useArtMotion('none');
   return (
-    <svg
+    <m.svg
+      ref={art.ref}
+      initial={art.initial}
+      animate={art.animate}
+      transition={art.transition}
       width={size}
       height={size}
       viewBox="0 0 40 40"
@@ -16,14 +85,19 @@ export function BowlMark({ className, size = 30 }: { className?: string; size?: 
         d="M2 17.2H38C37 26.2 30 33 20 33S3 26.2 2 17.2M13 33H27V36H13"
         fill="currentColor"
       />
-    </svg>
+    </m.svg>
   );
 }
 
 /** Editorial large tomato illustration for Desktop featured card (shots/05.png) */
 export function HeroTomatoArt({ className }: { className?: string }) {
+  const art = useArtMotion('sway');
   return (
-    <svg
+    <m.svg
+      ref={art.ref}
+      initial={art.initial}
+      animate={art.animate}
+      transition={art.transition}
       aria-hidden="true"
       className={cn('shrink-0 select-none pointer-events-none', className)}
       viewBox="0 0 240 240"
@@ -68,24 +142,51 @@ export function HeroTomatoArt({ className }: { className?: string }) {
           <ellipse cx="168" cy="154" rx="1.6" ry="2.5" />
         </g>
       </g>
-    </svg>
+    </m.svg>
   );
 }
 
 export function TomatoArt({ className }: { className?: string }) {
+  const art = useArtMotion('sway');
   return (
-    <svg aria-hidden="true" className={className} viewBox="0 0 90 76" stroke="#863b21" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+    <m.svg
+      ref={art.ref}
+      initial={art.initial}
+      animate={art.animate}
+      transition={art.transition}
+      aria-hidden="true"
+      className={className}
+      viewBox="0 0 90 76"
+      stroke="#863b21"
+      strokeWidth="2"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
       <path fill="#ff713b" d="M46 19c-21-16-45 14-28 35 19 24 53 17 59-4 5-19-10-34-31-31Z"/>
       <path d="M52 23c15 9 15 32-1 42M41 22c-17 6-18 23-11 31" fill="none" stroke="#be4720"/>
       <path fill="#4f723a" stroke="#2f542d" d="m45 20-10-9 12 5 8-11 2 3-6 9 16-1-13 6 3 9-11-8-12 5Z"/>
       <path d="m23 26-4 6m14-1-3 4" stroke="#ffdeb7" strokeWidth="3"/>
-  </svg>
+    </m.svg>
   );
 }
 
 export function PepperArt({ className }: { className?: string }) {
+  const art = useArtMotion('sway');
   return (
-    <svg aria-hidden="true" className={className} viewBox="0 0 160 130" fill="none" stroke="#282d1f" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round">
+    <m.svg
+      ref={art.ref}
+      initial={art.initial}
+      animate={art.animate}
+      transition={art.transition}
+      aria-hidden="true"
+      className={className}
+      viewBox="0 0 160 130"
+      fill="none"
+      stroke="#282d1f"
+      strokeWidth="2.4"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
       <ellipse cx="81" cy="109" rx="51" ry="5" fill="#d6d8a9" stroke="none"/>
       <g transform="rotate(11 80 65)">
       <path d="M36 56C58 16 94 19 103 48c15 47-40 66-75 63-8-1-12-6-3-9 23-6 38-26 11-46Z" fill="#74a147"/>
@@ -96,7 +197,7 @@ export function PepperArt({ className }: { className?: string }) {
       <path d="M112 51c4-9 17-10 20-7l-2 5c-9-3-13 3-14 7l9 5-10-2-5 7-1-8-7 0Z" fill="#487142"/>
       <path d="M121 77q-5 12-14 16" stroke="#fff8cc" strokeWidth="3"/>
       <path d="M32 21v12m-6-6h12m95 66v15m-7-8h13" stroke="#9f7430"/>
-  </svg>
+    </m.svg>
   );
 }
 
@@ -110,8 +211,12 @@ export function SteamBowlIcon({
   strokeWidth?: number;
   className?: string;
 }) {
+  const reduce = useLiveReducedMotion();
   return (
-    <svg
+    <m.svg
+      initial={reduce ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
       width={size}
       height={size}
       viewBox="0 0 24 24"
@@ -124,14 +229,19 @@ export function SteamBowlIcon({
       className={cn('shrink-0', className)}
     >
       <path d="M2 10h20c-.4 5.4-4.2 9-10 9S2.4 15.4 2 10ZM9 21h6M9 3c-2 2 1.5 2.2 0 4m6-4c-2 2 1.5 2.2 0 4" />
-    </svg>
+    </m.svg>
   );
 }
 
 /** Hand-drawn warm rice bowl illustration for Home no-cover Hero (shots/03.png) */
 export function RiceBowlArt({ className }: { className?: string }) {
+  const art = useArtMotion('breathe');
   return (
-    <svg
+    <m.svg
+      ref={art.ref}
+      initial={art.initial}
+      animate={art.animate}
+      transition={art.transition}
       viewBox="0 0 240 210"
       strokeLinejoin="round"
       strokeLinecap="round"
@@ -182,14 +292,19 @@ export function RiceBowlArt({ className }: { className?: string }) {
       <g fill="#27644c">
         <path d="M59 180Q20 180 21 153q21 2 38 27M58 180q-27 8-43-2 14-12 43 2M179 182q10-25 30-22-4 15-30 22m6 0q23-12 35 0-13 8-35 0" />
       </g>
-    </svg>
+    </m.svg>
   );
 }
 
 /** Hand-drawn grocery paper bag illustration for Prep empty state (shots/03.png) */
 export function GroceryBagArt({ className }: { className?: string }) {
+  const art = useArtMotion('breathe');
   return (
-    <svg
+    <m.svg
+      ref={art.ref}
+      initial={art.initial}
+      animate={art.animate}
+      transition={art.transition}
       viewBox="0 0 240 200"
       strokeWidth="3"
       stroke="#30281b"
@@ -230,6 +345,6 @@ export function GroceryBagArt({ className }: { className?: string }) {
       />
       <path fill="#376e3d" d="M183 155q-24 3-24-15 18-2 24 15" />
       <path d="M27 85v17m-8-9h16m171-19v12m-6-6h12" stroke="#d56b1f" />
-    </svg>
+    </m.svg>
   );
 }

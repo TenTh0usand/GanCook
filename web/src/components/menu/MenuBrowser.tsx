@@ -1,11 +1,18 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { m, useReducedMotion } from 'motion/react';
+import React, { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, m, useIsPresent } from 'motion/react';
 import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronRightIcon,
+  GridIcon,
+  ListIcon,
+  PinIcon,
   PlusIcon,
   SearchIcon,
   XIcon,
+  useIconHover,
+  type AnimatedIconHandle,
 } from '@/components/icons';
 import {
   HeroTomatoArt,
@@ -16,7 +23,7 @@ import {
 import { EmptyState } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { cn, uploadUrl } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { DURATIONS, EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import type { CategoryItem, DishItem, MenuData } from '@/lib/types';
 
 export type MenuViewMode = 'everyday' | 'full';
@@ -38,61 +45,6 @@ export interface MenuBrowserProps {
   disabled?: boolean;
 }
 
-function PinGlyph() {
-  return (
-    <svg
-      width={15}
-      height={15}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m15 3 6 6-2.5.4-4 4-.4 4.6-8-8 4.5-.5 4-4ZM10 14l-7 7" />
-    </svg>
-  );
-}
-
-function GridGlyph() {
-  return (
-    <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="7" height="7" rx="1.8" />
-      <rect x="14" y="3" width="7" height="7" rx="1.8" />
-      <rect x="3" y="14" width="7" height="7" rx="1.8" />
-      <rect x="14" y="14" width="7" height="7" rx="1.8" />
-    </svg>
-  );
-}
-
-function ArrowRightGlyph() {
-  return (
-    <svg
-      width={17}
-      height={17}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 12h16m-6-6 6 6-6 6" />
-    </svg>
-  );
-}
-
-function ListGlyph() {
-  return (
-    <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M9 5h12M9 12h12M9 19h12M3 5h1m-1 7h1m-1 7h1" />
-    </svg>
-  );
-}
-
 export function AppleSearchBar({
   value,
   onChange,
@@ -107,20 +59,50 @@ export function AppleSearchBar({
   className?: string;
 }) {
   const { locale } = useI18n();
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
+  const [iconPressed, setIconPressed] = useState(false);
 
   const active = showCancel && (focused || value.length > 0);
+  const releaseIconPress = () => setIconPressed(false);
 
   return (
     <div className={cn('flex items-center', className)}>
       <m.div
         layout={!reduce && showCancel}
-        transition={SPRINGS.snappy}
-        className="flex h-[44px] min-w-0 flex-1 items-center gap-2 rounded-full bg-surface-muted px-[13px] lg:rounded-[14px] text-ink-muted"
+        transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASINGS.out }}
+        className="flex h-[44px] min-w-0 flex-1 items-center rounded-full bg-surface-muted pl-0 pr-[13px] lg:rounded-[14px] text-ink-muted"
       >
-        <SearchIcon size={19} strokeWidth={2} className="shrink-0" />
+        <button
+          type="button"
+          data-search-icon-btn="true"
+          tabIndex={-1}
+          aria-label={placeholder}
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            setIconPressed(true);
+          }}
+          onPointerUp={releaseIconPress}
+          onPointerCancel={releaseIconPress}
+          onPointerLeave={releaseIconPress}
+          onBlur={releaseIconPress}
+          onClick={() => inputRef.current?.focus()}
+          className="group/sicon inline-flex size-[44px] min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted focus:outline-none lg:rounded-[14px]"
+        >
+          <span
+            data-press-inner="true"
+            className={cn(
+              'inline-flex items-center justify-center',
+              !reduce &&
+                'transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/sicon:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/sicon:scale-100',
+              !reduce && iconPressed && 'scale-[0.94]',
+            )}
+          >
+            <SearchIcon size={19} strokeWidth={2} active={focused} className="shrink-0" />
+          </span>
+        </button>
         <input
           ref={inputRef}
           type="search"
@@ -138,20 +120,27 @@ export function AppleSearchBar({
           aria-label={placeholder}
           className="h-full min-w-0 flex-1 bg-transparent text-[16px] leading-[23px] text-ink outline-none placeholder:text-ink-muted [&::-webkit-search-cancel-button]:hidden lg:text-[15px]"
         />
-        {value.length > 0 && (
-          <button
-            type="button"
-            aria-label={locale === 'en' ? 'Clear' : '清除'}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              onChange('');
-              inputRef.current?.focus();
-            }}
-            className="relative after:absolute after:-inset-[13px] inline-flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink-muted text-canvas transition-opacity hover:opacity-85"
-          >
-            <XIcon size={11} strokeWidth={3} />
-          </button>
-        )}
+        <AnimatePresence initial={false}>
+          {value.length > 0 && (
+            <m.button
+              key="clear-search"
+              type="button"
+              aria-label={locale === 'en' ? 'Clear' : '清除'}
+              initial={reduce ? false : { opacity: 0, scale: 0.7 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.7, transition: { duration: 0.12, ease: EASINGS.exit } }}
+              transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChange('');
+                inputRef.current?.focus();
+              }}
+              className="relative after:absolute after:-inset-[13px] inline-flex size-[18px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-ink-muted text-canvas transition-opacity hover:opacity-85"
+            >
+              <XIcon size={11} strokeWidth={3} isAnimated={false} />
+            </m.button>
+          )}
+        </AnimatePresence>
       </m.div>
 
       {showCancel && (
@@ -162,7 +151,7 @@ export function AppleSearchBar({
               ? { width: 'auto', opacity: 1, marginLeft: 12 }
               : { width: 0, opacity: 0, marginLeft: 0 }
           }
-          transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+          transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASINGS.out }}
           className="overflow-hidden"
         >
           <button
@@ -222,7 +211,10 @@ function FeaturedDish({
   disabled?: boolean;
 }) {
   const { locale } = useI18n();
+  const reduce = useLiveReducedMotion();
   const [failedPath, setFailedPath] = useState<string | null>(null);
+  const arrowRightHover = useIconHover<HTMLButtonElement>(disabled);
+  const arrowUpRightHover = useIconHover<HTMLButtonElement>(disabled);
   const image = uploadUrl(imagePath);
   const hasImage = image && image !== failedPath;
   const isPepper = /椒|pepper|chili/i.test(dish.name);
@@ -233,8 +225,25 @@ function FeaturedDish({
   return (
     <button
       type="button"
+      data-season-banner="true"
       disabled={disabled}
       onClick={onClick}
+      onPointerEnter={(e) => {
+        arrowRightHover.activationProps.onPointerEnter(e);
+        arrowUpRightHover.activationProps.onPointerEnter(e);
+      }}
+      onPointerLeave={(e) => {
+        arrowRightHover.activationProps.onPointerLeave(e);
+        arrowUpRightHover.activationProps.onPointerLeave(e);
+      }}
+      onPointerDown={(e) => {
+        arrowRightHover.activationProps.onPointerDown(e);
+        arrowUpRightHover.activationProps.onPointerDown(e);
+      }}
+      onKeyDown={(e) => {
+        arrowRightHover.activationProps.onKeyDown(e);
+        arrowUpRightHover.activationProps.onKeyDown(e);
+      }}
       className={cn(
         'group relative isolate flex w-full shrink-0 snap-start cursor-pointer overflow-hidden rounded-[21px] text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60',
         compact ? 'min-h-[214px] lg:min-h-[246px]' : 'min-h-[176px] lg:min-h-[276px]',
@@ -310,17 +319,25 @@ function FeaturedDish({
                 {dish.description}
               </span>
             )}
-            <span className="mt-7 hidden h-[43px] w-fit items-center gap-3 rounded-full bg-canvas px-5 text-[15px] font-semibold text-ink transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5 lg:inline-flex">
+            <span
+              data-press-inner="true"
+              className={cn(
+                'mt-7 hidden h-[43px] w-fit items-center gap-3 rounded-full bg-canvas px-5 text-[15px] font-semibold text-ink transition-[transform,scale] duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5 lg:inline-flex',
+                !reduce && 'group-active:scale-[0.96] motion-reduce:group-active:scale-100',
+              )}
+            >
               <span>{locale === 'en' ? 'View dish' : '查看菜品'}</span>
-              <ArrowRightGlyph />
+              <ArrowRightIcon ref={arrowRightHover.ref} size={17} strokeWidth={2} />
             </span>
           </>
         )}
       </span>
 
       <span
+        data-press-inner="true"
         className={cn(
-          'absolute right-4 bottom-4 grid size-9 place-items-center rounded-full border',
+          'absolute right-4 bottom-4 grid size-9 place-items-center rounded-full border transition-[transform,scale] duration-150 ease-[var(--ease-out)] group-hover:translate-x-[1px] group-hover:-translate-y-[1px] motion-reduce:transition-none',
+          !reduce && 'group-active:scale-[0.94] motion-reduce:group-active:scale-100',
           hasImage
             ? 'border-white/45 bg-[#170e09]/35 text-white backdrop-blur-md'
             : compact
@@ -329,9 +346,7 @@ function FeaturedDish({
           !compact && 'lg:hidden',
         )}
       >
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <path d="M5 19 19 5M6 5h13v13" />
-        </svg>
+        <ArrowUpRightIcon ref={arrowUpRightHover.ref} size={18} strokeWidth={2} />
       </span>
     </button>
   );
@@ -344,6 +359,7 @@ function DishFlatRow({
   meta,
   onClick,
   disabled = false,
+  exiting = false,
 }: {
   dish: DishItem;
   mode: 'browse' | 'order';
@@ -351,22 +367,41 @@ function DishFlatRow({
   meta: string;
   onClick: React.MouseEventHandler<HTMLButtonElement>;
   disabled?: boolean;
+  exiting?: boolean;
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
   const [imgFailed, setImgFailed] = useState(false);
+  const [rowPressed, setRowPressed] = useState(false);
+  const checkIconRef = useRef<AnimatedIconHandle>(null);
+  const prevSelectedRef = useRef(selected);
+  const checkTimerRef = useRef<number | null>(null);
   const imgSrc = uploadUrl(dish.imagePath);
 
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      aria-pressed={mode === 'order' ? selected : undefined}
-      className={cn(
-        'group flex w-full cursor-pointer items-center text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60',
-        'min-h-[89px] gap-[15px] py-2',
-      )}
-    >
+  // Trigger real short-to-long CheckIcon stroke draw (60ms -> 190ms) when selected transitions false -> true
+  useEffect(() => {
+    if (checkTimerRef.current !== null) {
+      window.clearTimeout(checkTimerRef.current);
+      checkTimerRef.current = null;
+    }
+    if (mode === 'order' && selected && !prevSelectedRef.current && !reduce) {
+      checkTimerRef.current = window.setTimeout(() => {
+        checkTimerRef.current = null;
+        checkIconRef.current?.startAnimation();
+      }, 60);
+    }
+    prevSelectedRef.current = selected;
+    return () => {
+      if (checkTimerRef.current !== null) {
+        window.clearTimeout(checkTimerRef.current);
+        checkTimerRef.current = null;
+      }
+    };
+  }, [mode, selected, reduce]);
+
+  const releasePress = () => setRowPressed(false);
+
+  const rowInner = (
+    <>
       <div className="h-[65px] w-[75px] shrink-0 overflow-hidden rounded-[15px] bg-surface-muted">
         {imgSrc && !imgFailed ? (
           <img
@@ -394,40 +429,127 @@ function DishFlatRow({
 
       {mode === 'order' ? (
         <m.span
-          whileTap={reduce ? undefined : { scale: 0.92 }}
-          transition={{ duration: 0.14 }}
+          data-order-sign="true"
+          animate={reduce ? { scale: 1 } : { scale: rowPressed ? 0.94 : 1 }}
+          transition={
+            reduce
+              ? { duration: 0 }
+              : rowPressed
+                ? { duration: DURATIONS.press, ease: EASINGS.out }
+                : SPRINGS.snappy
+          }
           aria-hidden="true"
           className={cn(
-            'relative mr-[3px] grid size-[32px] shrink-0 place-items-center rounded-full transition-colors duration-190 ease-[var(--ease-out)] after:absolute after:-inset-[6px] after:rounded-full',
+            'relative mr-[3px] grid size-[32px] shrink-0 place-items-center rounded-full transition-colors duration-190 ease-[var(--ease-out)] motion-reduce:duration-[80ms] after:absolute after:-inset-[6px] after:rounded-full',
             selected
               ? 'bg-brand text-brand-fg'
               : 'bg-surface-muted text-ink',
           )}
         >
-          <span
-            className={cn(
-              'col-start-1 row-start-1 inline-flex transition-[opacity,transform] duration-190 ease-[var(--ease-out)] motion-reduce:transition-none',
-              selected ? 'rotate-45 scale-75 opacity-0' : 'rotate-0 scale-100 opacity-100',
-            )}
+          {/* 0-90ms: Plus rotates 45deg and fades out; unpick restores cleanly in-place */}
+          <m.span
+            initial={false}
+            animate={
+              reduce
+                ? { opacity: selected ? 0 : 1, rotate: 0, scale: 1 }
+                : selected
+                  ? { opacity: 0, rotate: 45, scale: 0.72 }
+                  : { opacity: 1, rotate: 0, scale: 1 }
+            }
+            transition={
+              reduce
+                ? { duration: 0.08, ease: 'linear' }
+                : selected
+                  ? { duration: 0.09, ease: EASINGS.out }
+                  : { duration: 0.14, delay: 0.04, ease: EASINGS.out }
+            }
+            className="col-start-1 row-start-1 inline-flex"
           >
-            <PlusIcon size={18} strokeWidth={2.25} />
-          </span>
-          <span
-            className={cn(
-              'col-start-1 row-start-1 inline-flex transition-[opacity,transform] duration-190 ease-[var(--ease-out)] motion-reduce:transition-none',
-              selected ? 'scale-100 opacity-100' : 'scale-75 opacity-0',
-            )}
+            <PlusIcon size={18} strokeWidth={2.25} isAnimated={false} />
+          </m.span>
+
+          {/* 60-190ms: Check draws short-to-long stroke and pops into place */}
+          <m.span
+            initial={false}
+            animate={
+              reduce
+                ? { opacity: selected ? 1 : 0, scale: 1 }
+                : selected
+                  ? { opacity: 1, scale: 1 }
+                  : { opacity: 0, scale: 0.72 }
+            }
+            transition={
+              reduce
+                ? { duration: 0.08, ease: 'linear' }
+                : selected
+                  ? { duration: 0.13, delay: 0.06, ease: EASINGS.out }
+                  : { duration: 0.09, ease: EASINGS.exit }
+            }
+            className="col-start-1 row-start-1 inline-flex"
           >
-            <CheckIcon size={17} strokeWidth={2.7} />
-          </span>
+            <CheckIcon
+              ref={checkIconRef}
+              size={17}
+              strokeWidth={2.7}
+              duration={0.68}
+              disabled={disabled}
+            />
+          </m.span>
         </m.span>
       ) : (
-        <ChevronRightIcon
-          size={16}
-          strokeWidth={2}
-          className="shrink-0 text-ink-muted opacity-70"
-        />
+        <m.span
+          animate={reduce ? { scale: 1 } : { scale: rowPressed ? 0.94 : 1 }}
+          transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+          className="inline-flex shrink-0"
+        >
+          <ChevronRightIcon
+            size={16}
+            strokeWidth={2}
+            className="shrink-0 text-ink-muted opacity-70"
+          />
+        </m.span>
       )}
+    </>
+  );
+
+  if (exiting) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none flex min-h-[89px] w-full select-none items-center gap-[15px] py-2 text-left"
+      >
+        {rowInner}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        setRowPressed(true);
+      }}
+      onPointerUp={releasePress}
+      onPointerCancel={releasePress}
+      onPointerLeave={releasePress}
+      onBlur={releasePress}
+      onKeyDown={(e) => {
+        if (!disabled && (e.key === 'Enter' || e.key === ' ')) {
+          setRowPressed(true);
+        }
+      }}
+      onKeyUp={releasePress}
+      aria-pressed={mode === 'order' ? selected : undefined}
+      className={cn(
+        'group/row flex w-full cursor-pointer items-center text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60',
+        'min-h-[89px] gap-[15px] py-2',
+      )}
+    >
+      {rowInner}
     </button>
   );
 }
@@ -438,23 +560,24 @@ function DishPhotoTile({
   meta,
   onClick,
   disabled = false,
+  exiting = false,
 }: {
   dish: DishItem;
   meta: string;
   onClick: React.MouseEventHandler<HTMLButtonElement>;
   disabled?: boolean;
+  exiting?: boolean;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  const pinHover = useIconHover<HTMLButtonElement>(disabled || exiting);
   const imgSrc = uploadUrl(dish.imagePath);
 
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="group flex min-w-0 cursor-pointer flex-col items-start text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      <div className="relative aspect-[1.21] w-full overflow-hidden rounded-[18px] bg-surface-muted lg:aspect-[1.42]">
+  const tileInner = (
+    <>
+      <div
+        data-dish-photo-frame="true"
+        className="relative aspect-[1.21] w-full overflow-hidden rounded-[18px] bg-surface-muted lg:aspect-[1.42]"
+      >
         {imgSrc && !imgFailed ? (
           <img
             src={imgSrc}
@@ -473,7 +596,7 @@ function DishPhotoTile({
             aria-label="Pinned"
             className="pointer-events-none absolute right-[10px] top-[10px] grid size-[27px] place-items-center rounded-full border border-white/25 bg-[#271b11]/45 text-white backdrop-blur-[12px] lg:right-3 lg:top-3 lg:size-[30px]"
           >
-            <PinGlyph />
+            <PinIcon ref={pinHover.ref} size={15} disabled={disabled || exiting} />
           </span>
         )}
       </div>
@@ -483,9 +606,141 @@ function DishPhotoTile({
       <span className="mt-[3px] ml-[1px] w-full truncate text-[13px] leading-[19px] text-ink-muted lg:text-[14px]">
         {meta}
       </span>
+    </>
+  );
+
+  if (exiting) {
+    return (
+      <div
+        aria-hidden="true"
+        data-dish-tile={dish.id}
+        className="pointer-events-none flex w-full min-w-0 select-none flex-col items-start text-left"
+      >
+        {tileInner}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-dish-tile={dish.id}
+      disabled={disabled}
+      onClick={onClick}
+      {...pinHover.activationProps}
+      className="group flex w-full min-w-0 cursor-pointer flex-col items-start text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {tileInner}
     </button>
   );
 }
+
+/** Browse item wrapper for AnimatePresence popLayout:
+ *  - Preserved items stay mounted (same DOM node) and glide smoothly via layout="position".
+ *  - Removed items immediately become inert + non-interactive on exit frame 0 and fade out over 120ms (0ms in reduced motion). */
+const BrowseDishLayoutItem = forwardRef<
+  HTMLDivElement,
+  {
+    dish: DishItem;
+    desktopLayout: 'grid' | 'list';
+    enterDelay: number;
+    reduce: boolean;
+    disabled: boolean;
+    meta: string;
+    onDishClick: (dish: DishItem, source: HTMLButtonElement) => void;
+  }
+>(function BrowseDishLayoutItem(
+  { dish, desktopLayout, enterDelay, reduce, disabled, meta, onDishClick },
+  forwardedRef,
+) {
+  const isPresent = useIsPresent();
+  const localRef = useRef<HTMLDivElement | null>(null);
+
+  const setRefs = (node: HTMLDivElement | null) => {
+    localRef.current = node;
+    if (typeof forwardedRef === 'function') {
+      forwardedRef(node);
+    } else if (forwardedRef) {
+      forwardedRef.current = node;
+    }
+  };
+
+  useLayoutEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    (el as HTMLElement & { inert: boolean }).inert = !isPresent;
+  }, [isPresent]);
+
+  return (
+    <m.div
+      ref={setRefs}
+      data-dish-layout-item={dish.id}
+      data-dish-exiting={!isPresent ? 'true' : undefined}
+      layout={!reduce && isPresent ? 'position' : false}
+      initial={reduce ? false : { opacity: 0, y: 6 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        transition: reduce
+          ? { duration: 0 }
+          : {
+              duration: 0.15,
+              delay: enterDelay,
+              ease: EASINGS.out,
+            },
+      }}
+      exit={
+        reduce
+          ? { opacity: 0, transition: { duration: 0 } }
+          : {
+              opacity: 0,
+              scale: 0.98,
+              transition: { duration: 0.12, ease: EASINGS.exit },
+            }
+      }
+      transition={
+        reduce
+          ? { duration: 0 }
+          : { layout: { duration: 0.22, ease: EASINGS.out } }
+      }
+      className={cn(
+        desktopLayout === 'list'
+          ? 'relative'
+          : isPresent
+            ? 'gc-gallery-item relative z-[1]'
+            : 'gc-gallery-item-exiting z-0',
+        !isPresent && 'pointer-events-none select-none',
+      )}
+    >
+      {desktopLayout === 'list' ? (
+        <DishFlatRow
+          dish={dish}
+          mode="browse"
+          disabled={disabled || !isPresent}
+          exiting={!isPresent}
+          selected={false}
+          meta={meta}
+          onClick={(event) => {
+            if (!isPresent) return;
+            onDishClick(dish, event.currentTarget);
+          }}
+        />
+      ) : (
+        <DishPhotoTile
+          dish={dish}
+          disabled={disabled || !isPresent}
+          exiting={!isPresent}
+          meta={meta}
+          onClick={(event) => {
+            if (!isPresent) return;
+            onDishClick(dish, event.currentTarget);
+          }}
+        />
+      )}
+    </m.div>
+  );
+});
 
 export function MenuBrowser({
   menu,
@@ -501,14 +756,19 @@ export function MenuBrowser({
   disabled = false,
 }: MenuBrowserProps) {
   const { locale, t } = useI18n();
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
 
   const [internalQuery, setInternalQuery] = useState('');
   const query = controlledQuery !== undefined ? controlledQuery : internalQuery;
   const setQuery = onQueryChange ?? setInternalQuery;
 
   const [activeCatId, setActiveCatId] = useState<string>('__all__');
+  const [pressedCatId, setPressedCatId] = useState<string | null>(null);
   const [desktopLayout, setDesktopLayout] = useState<'grid' | 'list'>('grid');
+  const hasMountedBrowseRef = useRef(false);
+  useEffect(() => {
+    hasMountedBrowseRef.current = true;
+  }, []);
 
   const activeDishes = useMemo(
     () => menu.dishes.filter((d) => d.status === 'active'),
@@ -684,66 +944,106 @@ export function MenuBrowser({
         <>
           {categoryTabs.length > 1 && (
             <div className="flex items-center justify-between gap-4 lg:mt-1 lg:mb-5">
-              <div
-                role="tablist"
-                aria-label={t('catmgr.sectionTitle')}
-                className="gc-scroll-x gc-scroll-x-fade -mr-[20px] flex h-[64px] min-w-0 flex-1 items-center gap-1.5 pr-8 text-[14px] lg:mr-0 lg:h-[44px] lg:gap-[32px] lg:pr-0 lg:text-[16px]"
-              >
-                {categoryTabs.map((tab) => {
-                  const active = activeCatId === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setActiveCatId(tab.id)}
-                      className={cn(
-                        'relative flex h-[44px] shrink-0 cursor-pointer items-center whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]',
-                        'isolate px-3 lg:px-0',
-                        active ? 'font-bold text-action-fg lg:text-ink' : 'font-medium text-ink lg:text-ink-muted lg:hover:text-ink',
-                      )}
-                    >
-                      <span className="absolute inset-x-0 inset-y-[5px] -z-20 rounded-full bg-surface-muted lg:hidden" />
-                      {tab.label}
-                      {active && (
-                        <m.span
-                          layoutId={segmentedLayoutId}
-                          transition={reduce ? { duration: 0 } : SPRINGS.gentle}
-                          className="absolute inset-x-0 inset-y-[5px] -z-10 rounded-full bg-action lg:inset-x-[3px] lg:top-auto lg:bottom-0 lg:h-[3px] lg:bg-brand-indicator"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <LayoutGroup id={segmentedLayoutId}>
+                <div
+                  role="tablist"
+                  aria-label={t('catmgr.sectionTitle')}
+                  className="gc-scroll-x gc-scroll-x-fade -mr-[20px] flex h-[64px] min-w-0 flex-1 items-center gap-1.5 pr-8 text-[14px] lg:mr-0 lg:h-[44px] lg:gap-[20px] lg:pr-0 lg:text-[16px]"
+                >
+                  {categoryTabs.map((tab) => {
+                    const active = activeCatId === tab.id;
+                    const pressed = pressedCatId === tab.id;
+                    const releaseTabPress = () =>
+                      setPressedCatId((curr) => (curr === tab.id ? null : curr));
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        data-cat-tab={tab.id}
+                        aria-selected={active}
+                        onPointerDown={(e) => {
+                          if (e.pointerType === 'mouse' && e.button !== 0) return;
+                          setPressedCatId(tab.id);
+                        }}
+                        onPointerUp={releaseTabPress}
+                        onPointerCancel={releaseTabPress}
+                        onPointerLeave={releaseTabPress}
+                        onBlur={releaseTabPress}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') setPressedCatId(tab.id);
+                        }}
+                        onKeyUp={releaseTabPress}
+                        onClick={() => setActiveCatId(tab.id)}
+                        className={cn(
+                          'group/cattab relative flex h-[44px] min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]',
+                          'px-3 lg:px-1.5',
+                          active ? 'font-bold text-action-fg lg:text-ink' : 'font-medium text-ink lg:text-ink-muted lg:hover:text-ink',
+                        )}
+                      >
+                        <span className="pointer-events-none absolute inset-x-0 inset-y-[5px] z-0 rounded-full bg-surface-muted lg:hidden" />
+                        {active && (
+                          <m.span
+                            layoutId={segmentedLayoutId}
+                            transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+                            className="pointer-events-none absolute inset-x-0 inset-y-[5px] z-[1] rounded-full bg-action lg:inset-x-[3px] lg:top-auto lg:bottom-0 lg:h-[3px] lg:bg-brand-indicator"
+                          />
+                        )}
+                        <span
+                          data-press-inner="true"
+                          className={cn(
+                            'relative z-[2] inline-flex items-center justify-center',
+                            !reduce &&
+                              'transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/cattab:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/cattab:scale-100',
+                            !reduce && pressed && 'scale-[0.94]',
+                          )}
+                        >
+                          {tab.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
 
               {/* Desktop Grid / List view switcher (shots/05.png) */}
               {mode === 'browse' && (
-                <div className="hidden shrink-0 items-center gap-4 pr-1 lg:flex">
+                <div className="hidden shrink-0 items-center gap-2 pr-1 lg:flex">
                   <button
                     type="button"
+                    data-view-toggle="grid"
                     aria-label={locale === 'en' ? 'Grid view' : '网格视图'}
                     aria-pressed={desktopLayout === 'grid'}
                     onClick={() => setDesktopLayout('grid')}
                     className={cn(
-                      'cursor-pointer p-1 transition-colors',
+                      'group/vgrid inline-flex size-11 cursor-pointer items-center justify-center rounded-full transition-colors',
                       desktopLayout === 'grid' ? 'text-ink' : 'text-ink-muted hover:text-ink',
                     )}
                   >
-                    <GridGlyph />
+                    <span
+                      data-press-inner="true"
+                      className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/vgrid:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/vgrid:scale-100"
+                    >
+                      <GridIcon size={20} active={desktopLayout === 'grid'} />
+                    </span>
                   </button>
                   <button
                     type="button"
+                    data-view-toggle="list"
                     aria-label={locale === 'en' ? 'List view' : '列表视图'}
                     aria-pressed={desktopLayout === 'list'}
                     onClick={() => setDesktopLayout('list')}
                     className={cn(
-                      'cursor-pointer p-1 transition-colors',
+                      'group/vlist inline-flex size-11 cursor-pointer items-center justify-center rounded-full transition-colors',
                       desktopLayout === 'list' ? 'text-ink' : 'text-ink-muted hover:text-ink',
                     )}
                   >
-                    <ListGlyph />
+                    <span
+                      data-press-inner="true"
+                      className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/vlist:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/vlist:scale-100"
+                    >
+                      <ListIcon size={20} active={desktopLayout === 'list'} />
+                    </span>
                   </button>
                 </div>
               )}
@@ -793,34 +1093,42 @@ export function MenuBrowser({
                 />
               ))}
             </div>
-          ) : desktopLayout === 'list' ? (
-            /* Desktop List View */
-            <div className="divide-y divide-hairline">
-              {filteredDishes.map((dish) => (
-                <DishFlatRow
-                  key={dish.id}
-                  dish={dish}
-                  mode="browse"
-                  disabled={disabled}
-                  selected={false}
-                  meta={formatDishMeta(dish, categoryNameMap, t)}
-                  onClick={(event) => onDishClick(dish, event.currentTarget)}
-                />
-              ))}
-            </div>
           ) : (
-            /* Browse Gallery Grid: 2-col Mobile (shots/01.png) / 4-col Desktop (shots/05.png) */
-            <div className="gc-gallery">
-              {gallery.map((dish) => (
-                <DishPhotoTile
-                  key={dish.id}
-                  dish={dish}
-                  disabled={disabled}
-                  meta={formatDishMeta(dish, categoryNameMap, t)}
-                  onClick={(event) => onDishClick(dish, event.currentTarget)}
-                />
-              ))}
-            </div>
+            /* Browse Gallery / List unified stable layout container:
+               - Preserved dishes NEVER remount on category switch or grid<->list toggle; they glide smoothly via layout="position" (220ms).
+               - Only truly entering (150ms) / exiting (120ms) items play opacity/y transitions.
+               - First-paint stagger (<=6 x 20ms) runs ONLY on initial mount. */
+            <LayoutGroup id="menu-browse-items">
+              <div
+                data-menu-browse-layout={desktopLayout}
+                className={
+                  desktopLayout === 'list'
+                    ? 'relative divide-y divide-hairline'
+                    : 'gc-gallery'
+                }
+              >
+                <AnimatePresence mode="popLayout" initial={false}>
+                  {(desktopLayout === 'list' ? filteredDishes : gallery).map((dish, idx) => {
+                    const enterDelay =
+                      !hasMountedBrowseRef.current && !reduce
+                        ? Math.min(idx, 5) * 0.02
+                        : 0;
+                    return (
+                      <BrowseDishLayoutItem
+                        key={dish.id}
+                        dish={dish}
+                        desktopLayout={desktopLayout}
+                        enterDelay={enterDelay}
+                        reduce={reduce}
+                        disabled={disabled}
+                        meta={formatDishMeta(dish, categoryNameMap, t)}
+                        onDishClick={onDishClick}
+                      />
+                    );
+                  })}
+                </AnimatePresence>
+              </div>
+            </LayoutGroup>
           )}
 
           {footerContent}

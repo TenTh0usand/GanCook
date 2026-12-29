@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { PageHeader } from '@/components/AppShell';
-import { ChartBarBigIcon } from '@/components/icons';
+import { ChartBarBigIcon, CheckIcon, TuneIcon } from '@/components/icons';
 import {
   Avatar,
   Button,
@@ -12,21 +13,12 @@ import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import { ROLE_KINDS, ROLE_META } from '@/lib/roles';
 import type { MemberStatsItem, RoleKind, StatsData } from '@/lib/types';
 
 const STORAGE_KEY = 'gancook.stats.visibleKinds';
 const DEFAULT_KINDS: RoleKind[] = ['cook', 'order'];
-
-function TuneGlyph() {
-  return (
-    <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
-      <circle cx="9" cy="7" r="2.7" />
-      <circle cx="15" cy="17" r="2.7" />
-    </svg>
-  );
-}
 
 const ROLE_SOLID_VAR: Record<RoleKind, string> = {
   prep: 'var(--role-prep-solid)',
@@ -73,11 +65,14 @@ function visibleTotalFor(member: MemberStatsItem, kinds: ReadonlyArray<RoleKind>
 export default function StatsPage() {
   const { user } = useApp();
   const { locale, t } = useI18n();
+  const reduce = useLiveReducedMotion();
 
   const [data, setData] = useState<StatsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [visibleKinds, setVisibleKinds] = useState<RoleKind[]>(readStoredVisibleKinds);
+  const [tuneSeq, setTuneSeq] = useState(0);
+  const [roleToggleSeq, setRoleToggleSeq] = useState(0);
 
   const loadStats = useCallback(async () => {
     setLoading(true);
@@ -106,6 +101,7 @@ export default function StatsPage() {
       saveVisibleKinds(next);
       return next;
     });
+    setRoleToggleSeq((s) => s + 1);
   };
 
   const toggleAllKinds = () => {
@@ -113,6 +109,8 @@ export default function StatsPage() {
     const next = allSelected ? DEFAULT_KINDS : [...ROLE_KINDS];
     setVisibleKinds(next);
     saveVisibleKinds(next);
+    setTuneSeq((s) => s + 1);
+    setRoleToggleSeq((s) => s + 1);
   };
 
   const sortedMembers = useMemo(() => {
@@ -140,6 +138,7 @@ export default function StatsPage() {
         right={
           <button
             type="button"
+            data-stats-tune="true"
             aria-label={
               visibleKinds.length === ROLE_KINDS.length
                 ? locale === 'en'
@@ -150,20 +149,30 @@ export default function StatsPage() {
                   : '展开全部角色'
             }
             onClick={toggleAllKinds}
-            className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+            className="group/tune inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
           >
-            <span className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted transition-colors hover:bg-surface-hover">
-              <TuneGlyph />
+            <span
+              data-press-inner="true"
+              className={cn(
+                'inline-flex size-10 items-center justify-center rounded-full bg-surface-muted transition-[background-color,transform,scale] duration-100 ease-[var(--ease-out)] group-hover/tune:bg-surface-hover',
+                !reduce && 'group-active/tune:scale-[0.94] motion-reduce:group-active/tune:scale-100',
+              )}
+            >
+              <TuneIcon
+                size={21}
+                active={visibleKinds.length === ROLE_KINDS.length}
+                triggerKey={tuneSeq}
+              />
             </span>
           </button>
         }
       />
 
-      {/* 4 Role Filter Pills: Unselected = neutral paper + hairline + gray dot; Selected = role tint + role dot */}
+      {/* 4 Role Filter Pills: Multi-select per-pill fill + animated CheckIcon signal (NEVER fake with a single slider) */}
       <div
         role="group"
         aria-label={t('stats.title')}
-        className="flex items-center justify-between gap-2 lg:justify-start lg:gap-2.5"
+        className="flex items-center justify-between gap-1.5 sm:gap-2 lg:justify-start lg:gap-2.5"
       >
         {ROLE_KINDS.map((kind) => {
           const meta = ROLE_META[kind];
@@ -174,24 +183,67 @@ export default function StatsPage() {
             <button
               key={kind}
               type="button"
+              data-stats-role-pill={kind}
               aria-pressed={active}
               onClick={() => toggleKind(kind)}
               className={cn(
-                'inline-flex min-h-[44px] min-w-[44px] cursor-pointer select-none items-center justify-center gap-1.5 rounded-full border px-3 sm:px-3.5 text-[14px] font-medium transition-colors duration-150 active:scale-[0.97]',
+                'group/rolepill inline-flex min-h-[44px] min-w-[44px] cursor-pointer select-none items-center justify-center rounded-full border px-2.5 sm:px-3.5 text-[14px] font-medium transition-colors duration-150',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
                 active
                   ? cn('border-transparent', meta.bgClass, meta.fgClass)
                   : 'border-hairline bg-canvas text-ink hover:bg-surface-muted',
               )}
             >
-              <i
-                aria-hidden="true"
-                className="inline-block size-[7px] rounded-full"
-                style={{
-                  backgroundColor: active ? ROLE_SOLID_VAR[kind] : '#bdbdbc',
-                }}
-              />
-              <span>{label}</span>
+              <span
+                data-press-inner="true"
+                className={cn(
+                  'inline-flex items-center justify-center gap-1 transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+                  !reduce && 'group-active/rolepill:scale-[0.94] motion-reduce:group-active/rolepill:scale-100',
+                )}
+              >
+                <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {active ? (
+                      <m.span
+                        key="check"
+                        initial={reduce ? false : { opacity: 0, scale: 0.65 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.65 }}
+                        transition={
+                          reduce
+                            ? { duration: 0 }
+                            : { duration: 0.16, ease: EASINGS.out }
+                        }
+                        className="inline-flex items-center justify-center"
+                        style={{ color: ROLE_SOLID_VAR[kind] }}
+                      >
+                        <CheckIcon
+                          size={12}
+                          strokeWidth={2.7}
+                          active={active}
+                          playOnMount={roleToggleSeq > 0}
+                        />
+                      </m.span>
+                    ) : (
+                      <m.i
+                        key="dot"
+                        aria-hidden="true"
+                        initial={reduce ? false : { opacity: 0, scale: 0.65 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.65 }}
+                        transition={
+                          reduce
+                            ? { duration: 0 }
+                            : { duration: 0.14, ease: EASINGS.out }
+                        }
+                        className="inline-block size-[7px] rounded-full"
+                        style={{ backgroundColor: '#bdbdbc' }}
+                      />
+                    )}
+                  </AnimatePresence>
+                </span>
+                <span className="whitespace-nowrap">{label}</span>
+              </span>
             </button>
           );
         })}

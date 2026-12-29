@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   CameraIcon,
   ChevronLeftIcon,
@@ -21,6 +22,7 @@ import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { compressImage } from '@/lib/compress-image';
 import { cn, formatTimeHHMM, uploadUrl } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import type { MealPhotoItem } from '@/lib/types';
 
 const MAX_MEAL_PHOTOS = 60;
@@ -51,10 +53,12 @@ export function MealPhotosSection({
   const { timezone } = useApp();
   const { t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
 
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [failedFiles, setFailedFiles] = useState<File[]>([]);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [closingLightbox, setClosingLightbox] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -62,6 +66,10 @@ export function MealPhotosSection({
   const [brokenFullIds, setBrokenFullIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const lightboxRef = useRef<HTMLDialogElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const closingRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const deletingRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const mealPhotos = useMemo(
@@ -80,16 +88,57 @@ export function MealPhotosSection({
       ? displayPhotos[lightboxIdx]
       : null;
 
-  const closeLightbox = useCallback(() => {
+  const finishCloseLightbox = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const dialog = lightboxRef.current;
+    if (dialog?.open) dialog.close();
+    closingRef.current = false;
+    setClosingLightbox(false);
     setLightboxIdx(null);
     setZoomed(false);
     setConfirmDeleteId(null);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener && opener.isConnected) {
+      requestAnimationFrame(() => opener.focus({ preventScroll: true }));
+    }
   }, []);
 
-  // Sync native <dialog> showModal / close
+  const closeLightbox = useCallback(() => {
+    if (closingRef.current) return;
+    const dialog = lightboxRef.current;
+    if (!dialog || !dialog.open) {
+      finishCloseLightbox();
+      return;
+    }
+    closingRef.current = true;
+    setClosingLightbox(true);
+    setConfirmDeleteId(null);
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(
+      finishCloseLightbox,
+      reduce ? 90 : 200,
+    );
+  }, [finishCloseLightbox, reduce]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Sync native <dialog> showModal / close — NEVER cancel an active close timer!
   useEffect(() => {
     const dialog = lightboxRef.current;
     if (!dialog) return;
+    if (closingRef.current) return;
     if (activePhoto) {
       if (!dialog.open) {
         dialog.showModal();
@@ -100,6 +149,7 @@ export function MealPhotosSection({
   }, [activePhoto]);
 
   const goPrev = useCallback(() => {
+    if (closingRef.current) return;
     setZoomed(false);
     setConfirmDeleteId(null);
     setLightboxIdx((idx) => {
@@ -109,6 +159,7 @@ export function MealPhotosSection({
   }, [displayPhotos.length]);
 
   const goNext = useCallback(() => {
+    if (closingRef.current) return;
     setZoomed(false);
     setConfirmDeleteId(null);
     setLightboxIdx((idx) => {
@@ -117,10 +168,16 @@ export function MealPhotosSection({
     });
   }, [displayPhotos.length]);
 
-  // Keyboard nav inside lightbox
+  // Keyboard nav inside lightbox (strictly disabled once closing starts)
   useEffect(() => {
-    if (lightboxIdx === null) return;
+    if (lightboxIdx === null || closingLightbox) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (closingRef.current) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+        }
+        return;
+      }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         goPrev();
@@ -131,7 +188,7 @@ export function MealPhotosSection({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxIdx, goPrev, goNext]);
+  }, [lightboxIdx, closingLightbox, goPrev, goNext]);
 
   const uploadBatch = async (files: File[]) => {
     if (files.length === 0 || uploadProgress) return;
@@ -184,7 +241,8 @@ export function MealPhotosSection({
   };
 
   const handleDeletePhoto = async (photo: MealPhotoItem) => {
-    if (deleting) return;
+    if (closingRef.current || deletingRef.current || confirmDeleteId !== photo.id) return;
+    deletingRef.current = true;
     setDeleting(true);
     try {
       await api.photos.delete(photo.id);
@@ -200,12 +258,13 @@ export function MealPhotosSection({
       const msg = err instanceof ApiError ? err.message : t('err.network');
       toast.error(msg);
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (closingRef.current || e.touches.length !== 1) return;
     touchStartRef.current = {
       x: e.touches[0].clientX,
       y: e.touches[0].clientY,
@@ -215,7 +274,7 @@ export function MealPhotosSection({
   const handleTouchEnd = (e: React.TouchEvent) => {
     const start = touchStartRef.current;
     touchStartRef.current = null;
-    if (!start || zoomed || e.changedTouches.length !== 1) return;
+    if (closingRef.current || !start || zoomed || e.changedTouches.length !== 1) return;
     const dx = e.changedTouches[0].clientX - start.x;
     const dy = e.changedTouches[0].clientY - start.y;
     if (Math.abs(dy) > 72 && Math.abs(dy) > Math.abs(dx)) {
@@ -253,7 +312,7 @@ export function MealPhotosSection({
         <div className="flex items-center gap-2.5 rounded-[16px] bg-brand-wash px-4 py-2.5 text-[13px] font-medium text-brand-wash-fg">
           <span
             aria-hidden="true"
-            className="inline-block size-3.5 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin"
+            className="inline-block size-3.5 shrink-0 rounded-full border-2 border-current border-t-transparent animate-spin motion-reduce:animate-none"
           />
           <span className="flex-1">
             {uploadProgress.phase === 'compressing'
@@ -310,7 +369,9 @@ export function MealPhotosSection({
                 key={photo.id}
                 type="button"
                 aria-label={`${t('photo.view')} ${idx + 1}`}
-                onClick={() => {
+                onClick={(e) => {
+                  openerRef.current = e.currentTarget;
+                  closingRef.current = false;
                   setZoomed(false);
                   setConfirmDeleteId(null);
                   setLightboxIdx(idx);
@@ -352,9 +413,10 @@ export function MealPhotosSection({
         </div>
       )}
 
-      {/* Fullscreen Native <dialog> Lightbox */}
+      {/* Fullscreen Native <dialog> Lightbox (250ms open / 200ms close via CSS) */}
       <dialog
         ref={lightboxRef}
+        data-closing={closingLightbox ? 'true' : undefined}
         onCancel={(e) => {
           e.preventDefault();
           closeLightbox();
@@ -362,11 +424,14 @@ export function MealPhotosSection({
         onClick={(e) => {
           if (e.target === lightboxRef.current) closeLightbox();
         }}
-        className="fixed inset-0 m-0 h-dvh w-screen max-h-dvh max-w-none border-0 bg-hero-dark/96 p-0 text-[var(--ink-on-dark)] overscroll-contain backdrop:bg-hero-dark/95 backdrop:overflow-hidden backdrop:overscroll-contain"
+        className="gc-lightbox fixed inset-0 m-0 h-dvh w-screen max-h-dvh max-w-none border-0 bg-hero-dark/96 p-0 text-[var(--ink-on-dark)] overscroll-contain backdrop:bg-hero-dark/95 backdrop:overflow-hidden backdrop:overscroll-contain"
       >
         {activePhoto && (
           <div
-            className="flex h-dvh w-full flex-col justify-between"
+            className={cn(
+              'flex h-dvh w-full flex-col justify-between',
+              closingLightbox && 'pointer-events-none',
+            )}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
           >
@@ -382,9 +447,14 @@ export function MealPhotosSection({
                 type="button"
                 onClick={closeLightbox}
                 aria-label={t('photo.close')}
-                className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition-colors duration-150 hover:bg-white/20 active:scale-[0.95]"
+                className="group/lbx inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white transition-colors duration-150 hover:bg-white/20"
               >
-                <XIcon size={20} />
+                <span
+                  data-press-inner="true"
+                  className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/lbx:scale-[0.94] motion-reduce:group-active/lbx:scale-100"
+                >
+                  <XIcon size={20} />
+                </span>
               </button>
             </div>
 
@@ -395,9 +465,14 @@ export function MealPhotosSection({
                   type="button"
                   onClick={goPrev}
                   aria-label={t('photo.prev')}
-                  className="absolute left-3 z-10 hidden sm:inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-sm transition-colors duration-150 hover:bg-white/22 active:scale-[0.95]"
+                  className="group/prev absolute left-3 z-10 hidden sm:inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-sm transition-colors duration-150 hover:bg-white/22"
                 >
-                  <ChevronLeftIcon size={22} />
+                  <span
+                    data-press-inner="true"
+                    className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/prev:scale-[0.94] motion-reduce:group-active/prev:scale-100"
+                  >
+                    <ChevronLeftIcon size={22} />
+                  </span>
                 </button>
               )}
 
@@ -406,30 +481,52 @@ export function MealPhotosSection({
                 onClick={() => setZoomed((z) => !z)}
                 className="flex max-h-full max-w-full cursor-zoom-in items-center justify-center focus-visible:outline-2 focus-visible:outline-brand"
               >
-                {(() => {
-                  const fullSrc = uploadUrl(activePhoto.path) ?? uploadUrl(activePhoto.thumbPath);
-                  if (!fullSrc || brokenFullIds.has(activePhoto.id)) {
+                <AnimatePresence mode="wait" initial={false}>
+                  {(() => {
+                    const fullSrc = uploadUrl(activePhoto.path) ?? uploadUrl(activePhoto.thumbPath);
+                    if (!fullSrc || brokenFullIds.has(activePhoto.id)) {
+                      return (
+                        <m.div
+                          key={`broken-${activePhoto.id}`}
+                          initial={reduce ? false : { opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={
+                            reduce
+                              ? { duration: 0.08 }
+                              : { duration: 0.18, ease: EASINGS.out }
+                          }
+                          className="flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-white/8 px-8 py-12 text-[var(--ink-on-dark-muted)]"
+                        >
+                          <CameraIcon size={32} />
+                          <span className="text-sm">{t('photo.err.BAD_FILE')}</span>
+                        </m.div>
+                      );
+                    }
                     return (
-                      <div className="flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-white/8 px-8 py-12 text-[var(--ink-on-dark-muted)]">
-                        <CameraIcon size={32} />
-                        <span className="text-sm">{t('photo.err.BAD_FILE')}</span>
-                      </div>
+                      <m.img
+                        key={`full-${activePhoto.id}`}
+                        src={fullSrc}
+                        alt=""
+                        initial={reduce ? false : { opacity: 0.35, scale: 0.985 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={reduce ? { opacity: 0 } : { opacity: 0.35 }}
+                        transition={
+                          reduce
+                            ? { duration: 0.08 }
+                            : { duration: 0.18, ease: EASINGS.out }
+                        }
+                        onError={() =>
+                          setBrokenFullIds((prev) => new Set(prev).add(activePhoto.id))
+                        }
+                        className={cn(
+                          'max-h-[72dvh] max-w-full rounded-xl object-contain transition-transform duration-200 ease-[var(--ease-out)]',
+                          zoomed && 'scale-[1.65] cursor-zoom-out',
+                        )}
+                      />
                     );
-                  }
-                  return (
-                    <img
-                      src={fullSrc}
-                      alt=""
-                      onError={() =>
-                        setBrokenFullIds((prev) => new Set(prev).add(activePhoto.id))
-                      }
-                      className={cn(
-                        'max-h-[72dvh] max-w-full rounded-xl object-contain transition-transform duration-200 ease-[var(--ease-out)]',
-                        zoomed && 'scale-[1.65] cursor-zoom-out',
-                      )}
-                    />
-                  );
-                })()}
+                  })()}
+                </AnimatePresence>
               </button>
 
               {displayPhotos.length > 1 && (
@@ -437,9 +534,14 @@ export function MealPhotosSection({
                   type="button"
                   onClick={goNext}
                   aria-label={t('photo.next')}
-                  className="absolute right-3 z-10 hidden sm:inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-sm transition-colors duration-150 hover:bg-white/22 active:scale-[0.95]"
+                  className="group/next absolute right-3 z-10 hidden sm:inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/12 text-white backdrop-blur-sm transition-colors duration-150 hover:bg-white/22"
                 >
-                  <ChevronRightIcon size={22} />
+                  <span
+                    data-press-inner="true"
+                    className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/next:scale-[0.94] motion-reduce:group-active/next:scale-100"
+                  >
+                    <ChevronRightIcon size={22} />
+                  </span>
                 </button>
               )}
             </div>
@@ -501,9 +603,14 @@ export function MealPhotosSection({
                         type="button"
                         onClick={() => setConfirmDeleteId(activePhoto.id)}
                         aria-label={t('common.delete')}
-                        className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-white/10 text-danger transition-colors duration-150 hover:bg-danger-solid hover:text-white active:scale-[0.95]"
+                        className="group/lbdel inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-white/10 text-danger transition-colors duration-150 hover:bg-danger-solid hover:text-white"
                       >
-                        <Trash2Icon size={17} />
+                        <span
+                          data-press-inner="true"
+                          className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/lbdel:scale-[0.94] motion-reduce:group-active/lbdel:scale-100"
+                        >
+                          <Trash2Icon size={17} />
+                        </span>
                       </button>
                     )
                   )}

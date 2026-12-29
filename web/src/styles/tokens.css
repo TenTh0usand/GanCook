@@ -291,12 +291,15 @@
   --kb-offset: 0px;
 
   /* Motion Timing Tokens */
+  --dur-press: 100ms;
   --dur-instant: 100ms;
   --dur-fast: 150ms;
-  --dur-base: 240ms;
+  --dur-swap: 190ms;
+  --dur-base: 250ms;
   --dur-slow: 360ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-sheet: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
   accent-color: var(--brand-text);
   scrollbar-color: light-dark(#d4d4d0, #3a3a3d) transparent;
@@ -556,7 +559,15 @@ dialog.gc-dialog[data-closing="true"] {
   opacity: 0;
   transform: translateY(100%);
   transition-duration: 320ms;
-  transition-timing-function: ease-in;
+  transition-timing-function: var(--ease-exit);
+}
+
+/* Drag-dismiss continuation: surface owns the slide transform; dialog only fades backdrop */
+dialog.gc-dialog[data-drag-closing="true"] {
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateY(0);
+  transition: none;
 }
 
 @starting-style {
@@ -590,6 +601,7 @@ dialog.gc-dialog[data-closing="true"] {
     opacity: 0;
     transform: translateY(8px) scale(0.99);
     transition-duration: 180ms;
+    transition-timing-function: var(--ease-exit);
   }
 
   @starting-style {
@@ -628,6 +640,63 @@ dialog.gc-dialog[data-closing="true"]::backdrop {
   }
 }
 
+/* Fullscreen Lightbox Native <dialog> (250ms open / 200ms close) */
+dialog.gc-lightbox {
+  opacity: 0;
+  transform: scale(0.96);
+  transition:
+    opacity 250ms var(--ease-sheet),
+    transform 250ms var(--ease-sheet),
+    display 250ms var(--ease-sheet),
+    overlay 250ms var(--ease-sheet);
+  transition-behavior: allow-discrete;
+}
+
+dialog.gc-lightbox[open] {
+  opacity: 1;
+  transform: scale(1);
+}
+
+dialog.gc-lightbox[data-closing="true"] {
+  opacity: 0;
+  transform: scale(0.96);
+  transition-duration: 200ms;
+  transition-timing-function: var(--ease-exit);
+}
+
+@starting-style {
+  dialog.gc-lightbox[open] {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+dialog.gc-lightbox::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  opacity: 0;
+  transition:
+    opacity 220ms var(--ease-out),
+    display 220ms var(--ease-out),
+    overlay 220ms var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+dialog.gc-lightbox[open]::backdrop {
+  opacity: 1;
+}
+
+dialog.gc-lightbox[data-closing="true"]::backdrop {
+  opacity: 0;
+  transition-duration: 180ms;
+}
+
+@starting-style {
+  dialog.gc-lightbox[open]::backdrop {
+    opacity: 0;
+  }
+}
+
 /* ==========================================================================
    6. HORIZONTAL SCROLL & EDGE-FADE MASK (Category Ribbon, shots/01.png)
    ========================================================================== */
@@ -636,6 +705,7 @@ dialog.gc-dialog[data-closing="true"]::backdrop {
 }
 
 .gc-gallery {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 21px 14px;
@@ -643,12 +713,12 @@ dialog.gc-dialog[data-closing="true"]::backdrop {
 }
 
 @media (width < 1024px) {
-  .gc-gallery > button:nth-child(4n + 2):has(+ button + button) > div,
-  .gc-gallery > button:nth-child(4n + 3):has(+ button) > div {
+  .gc-gallery > .gc-gallery-item:nth-child(4n + 2 of .gc-gallery-item):has(~ .gc-gallery-item ~ .gc-gallery-item) [data-dish-photo-frame="true"],
+  .gc-gallery > .gc-gallery-item:nth-child(4n + 3 of .gc-gallery-item):has(~ .gc-gallery-item) [data-dish-photo-frame="true"] {
     aspect-ratio: 1.6;
   }
 
-  .gc-gallery > button:nth-child(4n) {
+  .gc-gallery > .gc-gallery-item:nth-child(4n of .gc-gallery-item) {
     margin-block-start: calc(100% / 1.6 - 100% / 1.21);
   }
 }
@@ -689,9 +759,27 @@ dialog.gc-dialog[data-closing="true"]::backdrop {
 @media (prefers-reduced-motion: reduce) {
   dialog.gc-dialog,
   dialog.gc-dialog[open],
-  dialog.gc-dialog[data-closing="true"] {
+  dialog.gc-dialog[data-closing="true"],
+  dialog.gc-dialog[data-drag-closing="true"],
+  dialog.gc-lightbox,
+  dialog.gc-lightbox[open],
+  dialog.gc-lightbox[data-closing="true"] {
     transform: none !important;
-    transition: none !important;
+    transition: opacity 90ms linear !important;
+  }
+
+  dialog.gc-dialog::backdrop,
+  dialog.gc-dialog[open]::backdrop,
+  dialog.gc-dialog[data-closing="true"]::backdrop,
+  dialog.gc-lightbox::backdrop,
+  dialog.gc-lightbox[open]::backdrop,
+  dialog.gc-lightbox[data-closing="true"]::backdrop {
+    transition: opacity 90ms linear !important;
+  }
+
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
   }
 
   ::view-transition-group(*),

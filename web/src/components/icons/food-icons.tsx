@@ -4,6 +4,7 @@ import {
   buildSvgBaseProps,
   duotoneFillProps,
   ICON_EASE,
+  normalizeIconDuration,
   useIconTrigger,
   viewBoxOrigin,
   type AnimatedIconHandle,
@@ -35,13 +36,17 @@ export const StoreIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -55,7 +60,7 @@ export const StoreIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={storeBaseVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 22)}
         >
           <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" {...duo} />
@@ -65,7 +70,7 @@ export const StoreIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={storeAwningVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 8)}
         >
           <path
@@ -104,11 +109,12 @@ const coinBackVariants: Variants = {
 
 export const CoinsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function CoinsIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -121,7 +127,7 @@ export const CoinsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={coinFrontVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(8, 8)}
         >
           <circle cx="8" cy="8" r="6" />
@@ -131,7 +137,7 @@ export const CoinsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={coinBackVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(16, 16)}
         >
           <path d="M18.09 10.37A6 6 0 1 1 10.34 18" />
@@ -143,21 +149,21 @@ export const CoinsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
 );
 
 /* -------------------------------------------------------------------------- */
-/*  UtensilsIcon — fork +7/-2deg & knife -7/+2deg pivoting at handle bases    */
+/*  UtensilsIcon — fork +4deg & knife -4deg pivoting toward each other        */
 /* -------------------------------------------------------------------------- */
 const forkVariants: Variants = {
-  normal: { rotate: 0, transition: { duration: 0.25, ease: ICON_EASE } },
+  normal: { rotate: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    rotate: [0, 7, -2, 0],
-    transition: { duration: 0.6 * d, ease: ICON_EASE },
+    rotate: [0, 4, -1.5, 0],
+    transition: { duration: 0.46 * d, ease: ICON_EASE },
   }),
 };
 
 const knifeVariants: Variants = {
-  normal: { rotate: 0, transition: { duration: 0.25, ease: ICON_EASE } },
+  normal: { rotate: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    rotate: [0, -7, 2, 0],
-    transition: { duration: 0.6 * d, ease: ICON_EASE },
+    rotate: [0, -4, 1.5, 0],
+    transition: { duration: 0.46 * d, ease: ICON_EASE },
   }),
 };
 
@@ -167,13 +173,17 @@ export const UtensilsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -187,7 +197,7 @@ export const UtensilsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={forkVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(7, 22)}
         >
           <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" {...duo} />
@@ -199,7 +209,7 @@ export const UtensilsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={knifeVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(18, 22)}
         />
       </m.svg>
@@ -244,13 +254,17 @@ export const ClipboardListIcon = forwardRef<
     duration = 1,
     isAnimated = true,
     duotone = false,
+    active,
+    triggerKey,
+    disabled,
     onMouseEnter,
     onMouseLeave,
   } = props;
+  const speed = normalizeIconDuration(duration);
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
-    { onMouseEnter, onMouseLeave },
+    { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
   );
   const duo = duotoneFillProps(duotone);
 
@@ -270,7 +284,7 @@ export const ClipboardListIcon = forwardRef<
         variants={clipVariants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(12, 4)}
       />
       <path
@@ -282,7 +296,7 @@ export const ClipboardListIcon = forwardRef<
         variants={listLine1Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(8, 11)}
       />
       <m.path
@@ -290,7 +304,7 @@ export const ClipboardListIcon = forwardRef<
         variants={listLine1Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(14, 11)}
       />
       <m.path
@@ -298,7 +312,7 @@ export const ClipboardListIcon = forwardRef<
         variants={listLine2Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(8, 16)}
       />
       <m.path
@@ -306,7 +320,7 @@ export const ClipboardListIcon = forwardRef<
         variants={listLine2Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(14, 16)}
       />
     </m.svg>
@@ -314,21 +328,21 @@ export const ClipboardListIcon = forwardRef<
 });
 
 /* -------------------------------------------------------------------------- */
-/*  ShoppingBasketIcon — handle sways while body dips 1px (550ms)             */
+/*  ShoppingBasketIcon — handle sways +-5deg while body dips gently (480ms)   */
 /* -------------------------------------------------------------------------- */
 const basketHandleVariants: Variants = {
-  normal: { rotate: 0, transition: { duration: 0.25, ease: ICON_EASE } },
+  normal: { rotate: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    rotate: [0, -8, 6, 0],
-    transition: { duration: 0.55 * d, ease: ICON_EASE },
+    rotate: [0, -5, 5, 0],
+    transition: { duration: 0.48 * d, ease: ICON_EASE },
   }),
 };
 
 const basketBodyVariants: Variants = {
-  normal: { y: 0, transition: { duration: 0.25, ease: ICON_EASE } },
+  normal: { y: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    y: [0, 1, 0],
-    transition: { duration: 0.55 * d, ease: ICON_EASE },
+    y: [0, 0.8, 0],
+    transition: { duration: 0.48 * d, ease: ICON_EASE },
   }),
 };
 
@@ -340,13 +354,17 @@ export const ShoppingBasketIcon = forwardRef<
     duration = 1,
     isAnimated = true,
     duotone = false,
+    active,
+    triggerKey,
+    disabled,
     onMouseEnter,
     onMouseLeave,
   } = props;
+  const speed = normalizeIconDuration(duration);
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
-    { onMouseEnter, onMouseLeave },
+    { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
   );
   const duo = duotoneFillProps(duotone);
 
@@ -360,7 +378,7 @@ export const ShoppingBasketIcon = forwardRef<
         variants={basketHandleVariants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(12, 11)}
       >
         <path d="m5 11 4-7" />
@@ -370,7 +388,7 @@ export const ShoppingBasketIcon = forwardRef<
         variants={basketBodyVariants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(12, 15)}
       >
         <path d="M2 11h20" />
@@ -404,13 +422,17 @@ export const ChefHatIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -424,7 +446,7 @@ export const ChefHatIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={chefHatVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 17)}
         >
           <path
@@ -461,11 +483,12 @@ const droplet2Variants: Variants = {
 
 export const DropletsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function DropletsIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -479,7 +502,7 @@ export const DropletsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={droplet1Variants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(7, 11)}
         />
         <m.path
@@ -487,7 +510,7 @@ export const DropletsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={droplet2Variants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(15, 13)}
         />
       </m.svg>
@@ -496,16 +519,16 @@ export const DropletsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
 );
 
 /* -------------------------------------------------------------------------- */
-/*  ChartBarBigIcon — three vertical bars spring up staggered (70ms stagger)  */
+/*  ChartBarBigIcon — three vertical bars grow staggered 25ms apart           */
 /* -------------------------------------------------------------------------- */
 function makeBarVariants(staggerIndex: number): Variants {
   return {
     normal: { scaleY: 1, transition: { duration: 0.2, ease: ICON_EASE } },
     animate: (d: number = 1) => ({
-      scaleY: [0.4, 1.08, 1],
+      scaleY: [0.42, 1.06, 1],
       transition: {
-        duration: 0.42 * d,
-        delay: staggerIndex * 0.07 * d,
+        duration: 0.36 * d,
+        delay: staggerIndex * 0.025 * d,
         ease: ICON_EASE,
       },
     }),
@@ -524,13 +547,17 @@ export const ChartBarBigIcon = forwardRef<
     duration = 1,
     isAnimated = true,
     duotone = false,
+    active,
+    triggerKey,
+    disabled,
     onMouseEnter,
     onMouseLeave,
   } = props;
+  const speed = normalizeIconDuration(duration);
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
-    { onMouseEnter, onMouseLeave },
+    { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
   );
   const duo = duotoneFillProps(duotone);
 
@@ -551,7 +578,7 @@ export const ChartBarBigIcon = forwardRef<
         variants={bar1Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(8.5, 18)}
       />
       <m.rect
@@ -564,7 +591,7 @@ export const ChartBarBigIcon = forwardRef<
         variants={bar2Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(13.5, 18)}
       />
       <m.rect
@@ -577,7 +604,7 @@ export const ChartBarBigIcon = forwardRef<
         variants={bar3Variants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(18.5, 18)}
       />
     </m.svg>
@@ -585,32 +612,52 @@ export const ChartBarBigIcon = forwardRef<
 });
 
 /* -------------------------------------------------------------------------- */
-/*  CalendarIcon — top pins bounce                                            */
+/*  CalendarIcon — page tab drops 2px with ring pin bounce (calendar flip)    */
 /* -------------------------------------------------------------------------- */
 const pinLeftVariants: Variants = {
   normal: { y: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    y: [0, -1.8, 0.4, 0],
-    transition: { duration: 0.42 * d, ease: ICON_EASE },
+    y: [0, -1.5, 0.5, 0],
+    transition: { duration: 0.38 * d, ease: ICON_EASE },
   }),
 };
 
 const pinRightVariants: Variants = {
   normal: { y: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    y: [0, -1.8, 0.4, 0],
-    transition: { duration: 0.42 * d, delay: 0.06 * d, ease: ICON_EASE },
+    y: [0, -1.5, 0.5, 0],
+    transition: { duration: 0.38 * d, delay: 0.05 * d, ease: ICON_EASE },
+  }),
+};
+
+const calendarPageVariants: Variants = {
+  normal: { y: 0, scaleY: 1, transition: { duration: 0.2, ease: ICON_EASE } },
+  animate: (d: number = 1) => ({
+    y: [0, 2, 0],
+    scaleY: [1, 0.88, 1],
+    transition: { duration: 0.4 * d, ease: ICON_EASE },
   }),
 };
 
 export const CalendarIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function CalendarIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      duotone = false,
+      active,
+      triggerKey,
+      disabled,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -623,7 +670,7 @@ export const CalendarIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={pinLeftVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(8, 4)}
         />
         <m.path
@@ -631,11 +678,18 @@ export const CalendarIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={pinRightVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(16, 4)}
         />
-        <rect width="18" height="18" x="3" y="4" rx="2" />
-        <path d="M3 10h18" />
+        <rect width="18" height="18" x="3" y="4" rx="2" {...duo} />
+        <m.path
+          d="M3 10h18"
+          variants={calendarPageVariants}
+          initial="normal"
+          animate={controls}
+          custom={speed}
+          style={viewBoxOrigin(12, 10)}
+        />
       </m.svg>
     );
   },
@@ -665,13 +719,17 @@ export const FlameIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -687,7 +745,7 @@ export const FlameIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={flameVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 21)}
         />
       </m.svg>

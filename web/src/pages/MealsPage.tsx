@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import { PageHeader } from '@/components/AppShell';
 import {
   CalendarIcon,
+  ChevronDownIcon,
   PlusIcon,
   SearchIcon,
   XIcon,
+  useIconHover,
 } from '@/components/icons';
 import { CreateMealSheet } from '@/components/meals/CreateMealSheet';
 import { MealCard } from '@/components/meals/MealCard';
@@ -19,6 +22,7 @@ import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import { MEAL_TYPE_MAP } from '@/lib/roles';
 import type { MealListItem, MealType } from '@/lib/types';
 
@@ -31,14 +35,6 @@ const MEAL_TYPE_ALIASES: Record<MealType, readonly string[]> = {
   snack: ['加餐', '下午茶', '零食', 'snack'],
   late: ['夜宵', '宵夜', 'late', 'late night'],
 };
-
-function ChevronDownMini() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
 
 function formatMonthLabel(ymd: string, locale: 'zh' | 'en'): string {
   const parts = ymd.split('-').map(Number);
@@ -54,7 +50,11 @@ function formatMonthLabel(ymd: string, locale: 'zh' | 'en'): string {
 export default function MealsPage() {
   const { today, timezone } = useApp();
   const { locale, t } = useI18n();
+  const reduce = useLiveReducedMotion();
   const dateInputRef = useRef<HTMLInputElement>(null);
+  const mobileAddIcon = useIconHover();
+  const desktopAddIcon = useIconHover();
+  const calendarBtnIcon = useIconHover();
 
   const [meals, setMeals] = useState<MealListItem[]>([]);
   const [serverToday, setServerToday] = useState<string>(today);
@@ -186,10 +186,10 @@ export default function MealsPage() {
           <button
             type="button"
             onClick={openDatePicker}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-[14px] text-ink-muted hover:text-ink"
+            className="group/month inline-flex cursor-pointer items-center gap-0.5 text-[14px] text-ink-muted hover:text-ink"
           >
             <span>{dateFilter || monthLabel}</span>
-            <ChevronDownMini />
+            <ChevronDownIcon size={14} triggerKey={dateFilter} />
           </button>
         }
         right={
@@ -198,17 +198,29 @@ export default function MealsPage() {
               type="button"
               aria-label={t('home.openMeal')}
               onClick={() => setCreateOpen(true)}
-              className="relative inline-flex size-10 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] after:absolute after:-inset-[3px] after:rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] lg:hidden"
+              {...mobileAddIcon.activationProps}
+              className="group/add relative inline-flex size-11 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] lg:hidden"
             >
-              <PlusIcon size={22} strokeWidth={2} />
+              <span
+                data-press-inner="true"
+                className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/add:scale-[0.94] motion-reduce:group-active/add:scale-100"
+              >
+                <PlusIcon ref={mobileAddIcon.ref} size={22} strokeWidth={2} />
+              </span>
             </button>
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="hidden h-[44px] cursor-pointer items-center gap-1.5 rounded-[14px] bg-action px-5 text-[15px] font-semibold text-action-fg transition-transform duration-150 hover:bg-action-hover active:scale-[0.97] lg:inline-flex"
+              {...desktopAddIcon.activationProps}
+              className="group/addd hidden h-[44px] cursor-pointer items-center gap-1.5 rounded-[14px] bg-action px-5 text-[15px] font-semibold text-action-fg transition-colors duration-150 hover:bg-action-hover lg:inline-flex"
             >
-              <PlusIcon size={17} strokeWidth={2.2} />
-              <span>{t('home.openMeal')}</span>
+              <span
+                data-press-inner="true"
+                className="inline-flex items-center gap-1.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/addd:scale-[0.96] motion-reduce:group-active/addd:scale-100"
+              >
+                <PlusIcon ref={desktopAddIcon.ref} size={17} strokeWidth={2.2} />
+                <span>{t('home.openMeal')}</span>
+              </span>
             </button>
           </>
         }
@@ -234,25 +246,48 @@ export default function MealsPage() {
               className="pointer-events-none absolute inset-0 size-full opacity-0"
               tabIndex={-1}
             />
-            {dateFilter ? (
-              <button
-                type="button"
-                onClick={() => setDateFilter('')}
-                aria-label={t('meals.searchClear')}
-                className="inline-flex size-[44px] cursor-pointer items-center justify-center rounded-[15px] bg-brand-wash text-brand-text transition-transform active:scale-[0.95]"
-              >
-                <XIcon size={18} strokeWidth={2.2} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={openDatePicker}
-                aria-label={t('meals.searchDate')}
-                className="inline-flex size-[44px] cursor-pointer items-center justify-center rounded-[15px] bg-surface-muted text-ink transition-colors hover:bg-surface-hover active:scale-[0.95]"
-              >
-                <CalendarIcon size={20} strokeWidth={1.85} />
-              </button>
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              {dateFilter ? (
+                <button
+                  key="clear-date"
+                  type="button"
+                  onClick={() => setDateFilter('')}
+                  aria-label={t('meals.searchClear')}
+                  className="group/date inline-flex size-[44px] cursor-pointer items-center justify-center rounded-[15px] bg-brand-wash text-brand-text transition-colors"
+                >
+                  <m.span
+                    data-press-inner="true"
+                    initial={reduce ? false : { opacity: 0, scale: 0.78, rotate: -45 }}
+                    animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                    exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.78 }}
+                    transition={reduce ? { duration: 0.08 } : { duration: 0.16, ease: EASINGS.out }}
+                    className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/date:scale-[0.94] motion-reduce:group-active/date:scale-100"
+                  >
+                    <XIcon size={18} strokeWidth={2.2} />
+                  </m.span>
+                </button>
+              ) : (
+                <button
+                  key="pick-date"
+                  type="button"
+                  onClick={openDatePicker}
+                  aria-label={t('meals.searchDate')}
+                  {...calendarBtnIcon.activationProps}
+                  className="group/date inline-flex size-[44px] cursor-pointer items-center justify-center rounded-[15px] bg-surface-muted text-ink transition-colors hover:bg-surface-hover"
+                >
+                  <m.span
+                    data-press-inner="true"
+                    initial={reduce ? false : { opacity: 0, scale: 0.85 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
+                    transition={reduce ? { duration: 0.08 } : { duration: 0.16, ease: EASINGS.out }}
+                    className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/date:scale-[0.94] motion-reduce:group-active/date:scale-100"
+                  >
+                    <CalendarIcon ref={calendarBtnIcon.ref} size={20} strokeWidth={1.85} />
+                  </m.span>
+                </button>
+              )}
+            </AnimatePresence>
           </div>
         </div>
 
@@ -326,7 +361,12 @@ export default function MealsPage() {
           }
         />
       ) : (
-        <div>
+        <m.div
+          key={`meals-list-${kindFilter}-${dateFilter}`}
+          initial={reduce ? false : { opacity: 0.86, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+        >
           {sections.map((sec) => {
             let lastDate = '';
             return (
@@ -353,7 +393,7 @@ export default function MealsPage() {
               </section>
             );
           })}
-        </div>
+        </m.div>
       )}
 
       <CreateMealSheet

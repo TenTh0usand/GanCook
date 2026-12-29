@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, m, useIsPresent } from 'motion/react';
 import {
   PlusIcon,
   Trash2Icon,
   XIcon,
 } from '@/components/icons';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import {
   Badge,
   Button,
@@ -56,6 +58,59 @@ function parseLoosePriceCents(raw: string): number | null {
   return Math.round(num * 100);
 }
 
+function PrepDeleteConfirmGuard({
+  label,
+  cancelLabel,
+  confirmLabel,
+  deleting,
+  onCancel,
+  onConfirm,
+}: {
+  label: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  deleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const isPresent = useIsPresent();
+  const ref = useRef<HTMLDivElement>(null);
+  const locked = !isPresent || deleting;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) el.inert = !isPresent;
+  }, [isPresent]);
+
+  return (
+    <div
+      ref={ref}
+      className={cn('flex flex-wrap items-center gap-2', !isPresent && 'pointer-events-none')}
+    >
+      <Badge tone="danger" size="sm">
+        {label}
+      </Badge>
+      <Button
+        variant="secondary"
+        size="md"
+        disabled={locked}
+        onClick={onCancel}
+      >
+        {cancelLabel}
+      </Button>
+      <Button
+        variant="danger"
+        size="md"
+        disabled={!isPresent}
+        loading={deleting}
+        onClick={onConfirm}
+      >
+        {confirmLabel}
+      </Button>
+    </div>
+  );
+}
+
 export function PrepFormSheet({
   open,
   date,
@@ -66,6 +121,7 @@ export function PrepFormSheet({
 }: PrepFormSheetProps) {
   const { locale, t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
 
   const isEdit = log !== null;
 
@@ -81,6 +137,22 @@ export function PrepFormSheet({
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const confirmDeleteRef = useRef(false);
+  const deletingRef = useRef(false);
+  const restoreFocusRef = useRef(false);
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+
+  const openConfirmDelete = () => {
+    restoreFocusRef.current = false;
+    confirmDeleteRef.current = true;
+    setConfirmDelete(true);
+  };
+
+  const cancelConfirmDelete = () => {
+    confirmDeleteRef.current = false;
+    restoreFocusRef.current = true;
+    setConfirmDelete(false);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -108,6 +180,8 @@ export function PrepFormSheet({
     setRemoveImage(false);
     setCompressing(false);
     setSaving(false);
+    confirmDeleteRef.current = false;
+    deletingRef.current = false;
     setConfirmDelete(false);
     setDeleting(false);
   }, [open, log]);
@@ -242,16 +316,19 @@ export function PrepFormSheet({
   };
 
   const handleDelete = async () => {
-    if (!log || deleting) return;
+    if (!log || !confirmDeleteRef.current || deletingRef.current) return;
+    deletingRef.current = true;
     setDeleting(true);
     try {
       await api.prep.delete(log.id);
+      confirmDeleteRef.current = false;
       toast.success(t('common.delete'));
       await onSaved();
       onClose();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('err.network'));
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
     }
   };
@@ -361,11 +438,20 @@ export function PrepFormSheet({
           </div>
 
           <div className="space-y-2.5">
-            {rows.map((row, idx) => (
-              <div
-                key={row.key}
-                className="space-y-2 rounded-2xl border border-hairline bg-surface-muted/40 p-2.5"
-              >
+            <AnimatePresence initial={false}>
+              {rows.map((row, idx) => (
+                <m.div
+                  key={row.key}
+                  initial={reduce ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                  transition={
+                    reduce
+                      ? { duration: 0.08 }
+                      : { duration: 0.15, ease: EASINGS.out }
+                  }
+                  className="space-y-2 rounded-2xl border border-hairline bg-surface-muted/40 p-2.5"
+                >
                 <div className="flex items-center gap-2">
                   <Input
                     type="text"
@@ -448,8 +534,9 @@ export function PrepFormSheet({
                     />
                   </div>
                 </div>
-              </div>
-            ))}
+                </m.div>
+              ))}
+            </AnimatePresence>
           </div>
 
           <Button
@@ -519,39 +606,51 @@ export function PrepFormSheet({
         {/* Delete Existing Log */}
         {isEdit && log && (
           <div className="border-t border-hairline pt-3">
-            {!confirmDelete ? (
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={busy}
-                leadingIcon={<Trash2Icon size={14} />}
-                onClick={() => setConfirmDelete(true)}
-              >
-                {t('prep.delete')}
-              </Button>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="danger" size="sm">
-                  {t('prep.deleteConfirm')}
-                </Badge>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={deleting}
-                  onClick={() => setConfirmDelete(false)}
+            <AnimatePresence mode="wait" initial={false}>
+              {!confirmDelete ? (
+                <m.div
+                  key="del-trigger"
+                  initial={reduce ? false : { opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3 }}
+                  transition={reduce ? { duration: 0.08 } : { duration: 0.14, ease: EASINGS.exit }}
                 >
-                  {t('common.cancel')}
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  loading={deleting}
-                  onClick={() => void handleDelete()}
+                  <Button
+                    ref={(el) => {
+                      deleteTriggerRef.current = el;
+                      if (el && restoreFocusRef.current) {
+                        restoreFocusRef.current = false;
+                        el.focus({ preventScroll: true });
+                      }
+                    }}
+                    variant="danger"
+                    size="md"
+                    disabled={busy}
+                    leadingIcon={<Trash2Icon size={14} />}
+                    onClick={openConfirmDelete}
+                  >
+                    {t('prep.delete')}
+                  </Button>
+                </m.div>
+              ) : (
+                <m.div
+                  key="del-confirm"
+                  initial={reduce ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3 }}
+                  transition={reduce ? { duration: 0.08 } : { duration: 0.18, ease: EASINGS.out }}
                 >
-                  {t('common.confirm')}
-                </Button>
-              </div>
-            )}
+                  <PrepDeleteConfirmGuard
+                    label={t('prep.deleteConfirm')}
+                    cancelLabel={t('common.cancel')}
+                    confirmLabel={t('common.confirm')}
+                    deleting={deleting}
+                    onCancel={cancelConfirmDelete}
+                    onConfirm={() => void handleDelete()}
+                  />
+                </m.div>
+              )}
+            </AnimatePresence>
           </div>
         )}
       </form>

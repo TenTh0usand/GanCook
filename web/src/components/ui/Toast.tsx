@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { CheckIcon, XIcon } from '@/components/icons';
 import { cn, uid } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 
 export type ToastTone = 'info' | 'success' | 'error' | 'loading';
 
@@ -52,7 +52,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const timersRef = useRef<Map<string, number>>(new Map());
   const pausedRef = useRef(false);
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
 
   const clearTimer = useCallback((id: string) => {
     const t = timersRef.current.get(id);
@@ -194,7 +194,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.96 }}
               animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
               exit={reduce ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.97 }}
-              transition={SPRINGS.snappy}
+              transition={reduce ? { duration: 0.08 } : SPRINGS.snappy}
               className={cn(
                 'pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-full border px-4 py-2.5 text-sm font-medium shadow-[var(--shadow-sheet)] backdrop-blur-md',
                 item.tone === 'error'
@@ -207,12 +207,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               {item.tone === 'loading' && (
                 <span
                   aria-hidden="true"
-                  className="inline-block size-4 shrink-0 rounded-full border-2 border-brand-text border-t-transparent animate-spin"
+                  className="inline-block size-4 shrink-0 rounded-full border-2 border-brand-text border-t-transparent animate-spin motion-reduce:animate-none"
                 />
               )}
               {item.tone === 'success' && (
                 <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success-bg text-success">
-                  <CheckIcon size={13} strokeWidth={2.2} />
+                  <CheckIcon size={13} strokeWidth={2.2} triggerKey={item.id} />
                 </span>
               )}
               <span className="min-w-0 flex-1 leading-snug">{item.message}</span>

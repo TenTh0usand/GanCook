@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, m, useIsPresent } from 'motion/react';
 import {
   CameraIcon,
   CheckIcon,
@@ -6,6 +7,7 @@ import {
   StarIcon,
   XIcon,
 } from '@/components/icons';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import {
   Avatar,
   Badge,
@@ -63,6 +65,72 @@ function averageDimsX10(
   return Math.max(10, Math.min(50, Math.round(sum / cnt)));
 }
 
+function ReviewConfirmBarGuard({
+  photoId,
+  locale,
+  deleting,
+  cancelLabel,
+  deleteLabel,
+  onCancel,
+  onConfirm,
+}: {
+  photoId: string;
+  locale: 'zh' | 'en';
+  deleting: boolean;
+  cancelLabel: string;
+  deleteLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const isPresent = useIsPresent();
+  const guardRef = useRef<HTMLDivElement>(null);
+  const locked = !isPresent || deleting;
+
+  useLayoutEffect(() => {
+    const el = guardRef.current;
+    if (el) el.inert = !isPresent;
+  }, [isPresent]);
+
+  return (
+    <div
+      ref={guardRef}
+      className={cn(
+        'flex w-full flex-wrap items-center justify-between gap-2',
+        !isPresent && 'pointer-events-none',
+      )}
+    >
+      <span className="text-[13px] font-medium text-danger">
+        {locale === 'en'
+          ? 'Remove this review photo?'
+          : '确定移除这张附带照片？'}
+      </span>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="secondary"
+          size="md"
+          data-review-photo-cancel="true"
+          disabled={locked}
+          className="px-3.5 text-[13px]"
+          onClick={onCancel}
+        >
+          {cancelLabel}
+        </Button>
+        <Button
+          variant="danger"
+          size="md"
+          data-review-photo-confirm={photoId}
+          disabled={!isPresent}
+          loading={deleting}
+          className="px-3.5 text-[13px]"
+          onClick={onConfirm}
+        >
+          {deleteLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ReviewSection({
   mealId,
   reviews,
@@ -76,6 +144,7 @@ export function ReviewSection({
 }: ReviewSectionProps) {
   const { locale, t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
   const composerRef = React.useRef<HTMLDivElement>(null);
 
   const [editing, setEditing] = useState<boolean>(() => !myReview);
@@ -100,7 +169,28 @@ export function ReviewSection({
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [deletingPhotoId, setDeletingPhotoId] = useState<string | null>(null);
   const [confirmDeletePhotoId, setConfirmDeletePhotoId] = useState<string | null>(null);
+  const confirmDeletePhotoRef = useRef<string | null>(null);
+  const deletingPhotoRef = useRef(false);
   const [brokenPhotoIds, setBrokenPhotoIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const openConfirmDeletePhoto = (photoId: string) => {
+    const next = confirmDeletePhotoRef.current === photoId ? null : photoId;
+    confirmDeletePhotoRef.current = next;
+    setConfirmDeletePhotoId(next);
+  };
+
+  const cancelConfirmDeletePhoto = () => {
+    const prevId = confirmDeletePhotoRef.current;
+    confirmDeletePhotoRef.current = null;
+    setConfirmDeletePhotoId(null);
+    if (prevId) {
+      requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLButtonElement>(`[data-review-photo-remove="${prevId}"]`)
+          ?.focus({ preventScroll: true });
+      });
+    }
+  };
 
   // Directly open review composer & focus when triggered from desktop right rail
   useEffect(() => {
@@ -209,16 +299,21 @@ export function ReviewSection({
   };
 
   const handleRemoveReviewPhoto = async (photoId: string) => {
-    if (deletingPhotoId) return;
+    if (confirmDeletePhotoRef.current !== photoId || deletingPhotoRef.current) return;
+    deletingPhotoRef.current = true;
     setDeletingPhotoId(photoId);
     try {
       await api.photos.delete(photoId);
+      if (confirmDeletePhotoRef.current === photoId) {
+        confirmDeletePhotoRef.current = null;
+      }
       setConfirmDeletePhotoId((prev) => (prev === photoId ? null : prev));
       await onRefresh();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : t('err.network');
       toast.error(msg);
     } finally {
+      deletingPhotoRef.current = false;
       setDeletingPhotoId(null);
     }
   };
@@ -271,6 +366,7 @@ export function ReviewSection({
               data-review-edit-btn="true"
               className="shrink-0 px-4 text-[14px]"
               onClick={() => {
+                confirmDeletePhotoRef.current = null;
                 setConfirmDeletePhotoId(null);
                 setEditing((v) => !v);
               }}
@@ -280,11 +376,21 @@ export function ReviewSection({
           )}
         </div>
 
+        <AnimatePresence initial={false}>
         {editing && (
-          <div
+          <m.div
+            key="review-composer"
             ref={composerRef}
             tabIndex={-1}
             data-review-composer="true"
+            initial={reduce ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={
+              reduce
+                ? { duration: 0.08 }
+                : { duration: 0.15, ease: EASINGS.out }
+            }
             className="space-y-4 outline-none"
           >
             {/* Mode Switch */}
@@ -302,27 +408,42 @@ export function ReviewSection({
                 {
                   value: 'simple',
                   label: t('score.simple'),
-                  icon: <StarIcon size={14} />,
+                  icon: <StarIcon size={14} active={mode === 'simple'} />,
                 },
                 {
                   value: 'sci',
                   label: t('score.sci'),
-                  icon: <RadarIcon size={14} />,
+                  icon: <RadarIcon size={14} active={mode === 'sci'} />,
                 },
               ]}
             />
 
+            <AnimatePresence mode="wait" initial={false}>
             {mode === 'simple' ? (
-              <div className="space-y-1.5">
+              <m.div
+                key="mode-simple"
+                initial={reduce ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={reduce ? { duration: 0.08 } : { duration: 0.15, ease: EASINGS.out }}
+                className="space-y-1.5"
+              >
                 <HalfStarsPicker
                   value={simpleScore}
                   onChange={setSimpleScore}
                   ariaLabel={t('score.overall')}
                 />
                 <p className="text-[13px] text-ink-muted">{t('score.simpleHint')}</p>
-              </div>
+              </m.div>
             ) : (
-              <div className="space-y-4">
+              <m.div
+                key="mode-sci"
+                initial={reduce ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={reduce ? { duration: 0.08 } : { duration: 0.15, ease: EASINGS.out }}
+                className="space-y-4"
+              >
                 {/* Borderless Soft Radar Canvas */}
                 <div className="rounded-[22px] bg-surface-muted/55 py-4">
                   <RadarChart
@@ -397,8 +518,9 @@ export function ReviewSection({
                     ariaLabel={t('score.overall')}
                   />
                 </div>
-              </div>
+              </m.div>
             )}
+            </AnimatePresence>
 
             {/* Comment Textarea */}
             <Textarea
@@ -462,14 +584,13 @@ export function ReviewSection({
                             disabled={deletingPhotoId === p.id}
                             aria-label={t('common.delete')}
                             aria-expanded={pendingConfirm}
-                            onClick={() =>
-                              setConfirmDeletePhotoId((prev) =>
-                                prev === p.id ? null : p.id,
-                              )
-                            }
+                            onClick={() => openConfirmDeletePhoto(p.id)}
                             className="group/rm absolute -right-2 -top-2 inline-flex size-11 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
                           >
-                            <span className="inline-flex size-6 items-center justify-center rounded-full bg-hero-dark/85 text-white shadow-sm ring-1 ring-white/25 transition-colors group-hover/rm:bg-danger-solid">
+                            <span
+                              data-press-inner="true"
+                              className="inline-flex size-6 items-center justify-center rounded-full bg-hero-dark/85 text-white shadow-sm ring-1 ring-white/25 transition-[background-color,transform,scale] duration-100 ease-[var(--ease-out)] group-hover/rm:bg-danger-solid group-active/rm:scale-[0.94] motion-reduce:group-active/rm:scale-100"
+                            >
                               <XIcon size={12} strokeWidth={2.5} />
                             </span>
                           </button>
@@ -478,40 +599,42 @@ export function ReviewSection({
                     })}
                   </div>
 
+                  <AnimatePresence initial={false}>
                   {confirmDeletePhotoId && (
-                    <div
+                    <m.div
+                      key="confirm-photo-bar"
                       data-review-photo-confirm-bar={confirmDeletePhotoId}
+                      initial={reduce ? false : { opacity: 0, y: 4 }}
+                      animate={{
+                        opacity: 1,
+                        y: 0,
+                        transition: reduce
+                          ? { duration: 0.08 }
+                          : { duration: 0.18, ease: EASINGS.out },
+                      }}
+                      exit={
+                        reduce
+                          ? { opacity: 0, transition: { duration: 0.08 } }
+                          : {
+                              opacity: 0,
+                              y: -3,
+                              transition: { duration: 0.12, ease: EASINGS.exit },
+                            }
+                      }
                       className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-[var(--tone-danger-border)] bg-danger-bg/65 px-3.5 py-2"
                     >
-                      <span className="text-[13px] font-medium text-danger">
-                        {locale === 'en'
-                          ? 'Remove this review photo?'
-                          : '确定移除这张附带照片？'}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="secondary"
-                          size="md"
-                          data-review-photo-cancel="true"
-                          disabled={Boolean(deletingPhotoId)}
-                          className="px-3.5 text-[13px]"
-                          onClick={() => setConfirmDeletePhotoId(null)}
-                        >
-                          {t('common.cancel')}
-                        </Button>
-                        <Button
-                          variant="danger"
-                          size="md"
-                          data-review-photo-confirm={confirmDeletePhotoId}
-                          loading={deletingPhotoId === confirmDeletePhotoId}
-                          className="px-3.5 text-[13px]"
-                          onClick={() => void handleRemoveReviewPhoto(confirmDeletePhotoId)}
-                        >
-                          {t('common.delete')}
-                        </Button>
-                      </div>
-                    </div>
+                      <ReviewConfirmBarGuard
+                        photoId={confirmDeletePhotoId}
+                        locale={locale}
+                        deleting={deletingPhotoId === confirmDeletePhotoId}
+                        cancelLabel={t('common.cancel')}
+                        deleteLabel={t('common.delete')}
+                        onCancel={cancelConfirmDeletePhoto}
+                        onConfirm={() => void handleRemoveReviewPhoto(confirmDeletePhotoId)}
+                      />
+                    </m.div>
                   )}
+                  </AnimatePresence>
                 </div>
               )}
             </div>
@@ -525,8 +648,9 @@ export function ReviewSection({
             >
               {myReview ? t('review.update') : t('review.submit')}
             </Button>
-          </div>
+          </m.div>
         )}
+        </AnimatePresence>
       </section>
 
       {/* Family Average & All Reviews — Cardless Section */}

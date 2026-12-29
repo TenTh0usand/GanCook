@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/format';
-import { morphPoints, prefersReducedMotion } from '@/lib/motion';
+import {
+  morphPoints,
+  subscribeReducedMotion,
+  useLiveReducedMotion,
+} from '@/lib/motion';
 import { FLAVOR_DIMS } from '@/lib/roles';
 import type { FlavorDimKey } from '@/lib/types';
 import { useT } from '@/i18n';
@@ -60,6 +64,7 @@ export function RadarChart({
   className,
 }: RadarChartProps) {
   const t = useT();
+  const reduce = useLiveReducedMotion();
   const targetPts = useMemo(() => buildVertices(values), [values]);
   const comparePts = useMemo(
     () => (hasAnyValue(compareValues) ? buildVertices(compareValues) : null),
@@ -67,39 +72,68 @@ export function RadarChart({
   );
   const showActive = hasAnyValue(values);
 
-  const prevPtsRef = useRef<Array<[number, number]>>(targetPts);
+  // Live rendered vertex coordinates (updated every rAF tick so rapid consecutive edits
+  // continue seamlessly from the current in-flight polygon rather than jumping back)
+  const currentPtsRef = useRef<Array<[number, number]>>(targetPts);
   const [renderedPoints, setRenderedPoints] = useState<string>(() =>
     morphPoints(targetPts, targetPts, 1),
   );
 
   useEffect(() => {
-    const from = prevPtsRef.current;
+    const from = currentPtsRef.current.map(
+      ([x, y]) => [x, y] as [number, number],
+    );
     const to = targetPts;
-    if (prefersReducedMotion()) {
-      prevPtsRef.current = to;
+
+    if (reduce) {
+      currentPtsRef.current = to;
       setRenderedPoints(morphPoints(to, to, 1));
       return;
     }
 
     let rafId = 0;
+    let cancelled = false;
     const start = performance.now();
     const duration = 240;
 
+    const snapToTarget = () => {
+      if (cancelled) return;
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      currentPtsRef.current = to;
+      setRenderedPoints(morphPoints(to, to, 1));
+    };
+
+    const unsubscribe = subscribeReducedMotion((isReduced) => {
+      if (isReduced) snapToTarget();
+    });
+
     const tick = (now: number) => {
+      if (cancelled) return;
       const linear = Math.min(1, (now - start) / duration);
-      // ease-out cubic
       const eased = 1 - Math.pow(1 - linear, 3);
-      setRenderedPoints(morphPoints(from, to, eased));
+      const nextPts: Array<[number, number]> = from.map(([fx, fy], idx) => {
+        const [tx, ty] = to[idx] ?? [fx, fy];
+        return [fx + (tx - fx) * eased, fy + (ty - fy) * eased];
+      });
+      currentPtsRef.current = nextPts;
+      setRenderedPoints(
+        nextPts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '),
+      );
       if (linear < 1) {
         rafId = requestAnimationFrame(tick);
       } else {
-        prevPtsRef.current = to;
+        currentPtsRef.current = to;
       }
     };
 
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [targetPts]);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      unsubscribe();
+    };
+  }, [targetPts, reduce]);
 
   return (
     <svg

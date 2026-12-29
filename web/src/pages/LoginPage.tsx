@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -22,7 +22,7 @@ import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { cn } from '@/lib/format';
-import { DURATIONS, EASINGS } from '@/lib/motion';
+import { DURATIONS, EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import type { UserSummary } from '@/lib/types';
 
 export default function LoginPage() {
@@ -41,7 +41,7 @@ export default function LoginPage() {
   const { locale, toggleLocale, t } = useI18n();
   const toast = useToast();
   const navigate = useNavigate();
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [selectedUser, setSelectedUser] = useState<UserSummary | null>(null);
@@ -158,9 +158,25 @@ export default function LoginPage() {
             type="button"
             onClick={toggleDarkLight}
             aria-label={isDark ? t('me.schemeLight') : t('me.schemeDark')}
-            className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink"
+            className="group/thm inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted hover:text-ink"
           >
-            {isDark ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+            <span
+              data-press-inner="true"
+              className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/thm:scale-[0.94] motion-reduce:group-active/thm:scale-100"
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                <m.span
+                  key={isDark ? 'sun' : 'moon'}
+                  initial={reduce ? false : { opacity: 0, rotate: -24, scale: 0.8 }}
+                  animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                  exit={reduce ? { opacity: 0 } : { opacity: 0, rotate: 24, scale: 0.8 }}
+                  transition={reduce ? { duration: 0.08 } : { duration: 0.15, ease: EASINGS.out }}
+                  className="inline-flex items-center justify-center"
+                >
+                  {isDark ? <SunIcon size={18} active /> : <MoonIcon size={18} active />}
+                </m.span>
+              </AnimatePresence>
+            </span>
           </button>
         </div>
       </header>

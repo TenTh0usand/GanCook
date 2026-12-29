@@ -1,6 +1,7 @@
 import React from 'react';
-import { CameraIcon, ImageIcon } from '@/components/icons';
+import { CameraIcon, ImageIcon, useIconHover } from '@/components/icons';
 import { cn } from '@/lib/format';
+import { useLiveReducedMotion } from '@/lib/motion';
 import { useT } from '@/i18n';
 
 export interface FileTriggerProps {
@@ -11,6 +12,9 @@ export interface FileTriggerProps {
   ariaLabel?: string;
   className?: string;
   onFiles: (files: File[]) => void;
+  onActivate?: () => void;
+  onPointerEnter?: React.PointerEventHandler<HTMLLabelElement>;
+  onPointerLeave?: React.PointerEventHandler<HTMLLabelElement>;
   children: React.ReactNode;
 }
 
@@ -20,6 +24,7 @@ export interface FileTriggerProps {
  *   (NEVER display:none + ref.click(), which Mobile Chrome blocks inside <dialog>!)
  * - Snapshots Array.from(e.target.files) BEFORE clearing e.target.value = ''
  *   (Chromium mutates the live FileList to empty when value is reset!)
+ * - Outer <label> stays >=44x44 without scaling; press feedback scales inner span only.
  */
 export function FileTrigger({
   accept = 'image/*',
@@ -29,8 +34,13 @@ export function FileTrigger({
   ariaLabel,
   className,
   onFiles,
+  onActivate,
+  onPointerEnter,
+  onPointerLeave,
   children,
 }: FileTriggerProps) {
+  const reduce = useLiveReducedMotion();
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
@@ -41,14 +51,34 @@ export function FileTrigger({
 
   return (
     <label
+      data-file-trigger="true"
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onPointerDown={(e) => {
+        if (disabled) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        onActivate?.();
+      }}
       className={cn(
-        'relative inline-flex min-h-[var(--ctl-h-md)] cursor-pointer select-none items-center justify-center',
-        'transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
+        'group/ft relative inline-flex min-h-[var(--ctl-h-md)] min-w-[44px] cursor-pointer select-none items-center justify-center',
+        'transition-[background-color,color,opacity] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+        'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--border-focus)]',
         disabled && 'pointer-events-none opacity-45',
         className,
       )}
     >
-      {children}
+      <span
+        data-press-inner="true"
+        className={cn(
+          'inline-flex items-center justify-center gap-[inherit]',
+          'transition-[transform,scale] duration-100 ease-[var(--ease-out)] motion-reduce:transition-none',
+          !disabled &&
+            !reduce &&
+            'group-active/ft:scale-[0.94] motion-reduce:group-active/ft:scale-100',
+        )}
+      >
+        {children}
+      </span>
       <input
         type="file"
         accept={accept}
@@ -56,6 +86,12 @@ export function FileTrigger({
         multiple={multiple}
         disabled={disabled}
         aria-label={ariaLabel}
+        onKeyDown={(e) => {
+          if (disabled) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            onActivate?.();
+          }
+        }}
         onChange={handleChange}
         className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 [&::file-selector-button]:h-full [&::file-selector-button]:w-full [&::file-selector-button]:cursor-pointer [&::file-selector-button]:border-0"
       />
@@ -80,6 +116,8 @@ export function PhotoPickerPair({
   className,
 }: PhotoPickerPairProps) {
   const t = useT();
+  const cameraHover = useIconHover<HTMLLabelElement>(disabled);
+  const libraryHover = useIconHover<HTMLLabelElement>(disabled);
   const pillBase =
     'min-h-[44px] min-w-[44px] gap-1.5 rounded-full bg-surface-muted px-4 text-[13px] font-medium text-ink transition-colors duration-150 hover:bg-surface-hover';
 
@@ -91,9 +129,12 @@ export function PhotoPickerPair({
         disabled={disabled}
         ariaLabel={t('photo.camera')}
         onFiles={onFiles}
+        onActivate={cameraHover.trigger}
+        onPointerEnter={cameraHover.triggerProps.onPointerEnter}
+        onPointerLeave={cameraHover.triggerProps.onPointerLeave}
         className={pillBase}
       >
-        <CameraIcon size={15} />
+        <CameraIcon ref={cameraHover.ref} size={15} disabled={disabled} />
         <span>{t('photo.camera')}</span>
       </FileTrigger>
       <FileTrigger
@@ -102,9 +143,12 @@ export function PhotoPickerPair({
         disabled={disabled}
         ariaLabel={t('photo.library')}
         onFiles={onFiles}
+        onActivate={libraryHover.trigger}
+        onPointerEnter={libraryHover.triggerProps.onPointerEnter}
+        onPointerLeave={libraryHover.triggerProps.onPointerLeave}
         className={pillBase}
       >
-        <ImageIcon size={15} />
+        <ImageIcon ref={libraryHover.ref} size={15} disabled={disabled} />
         <span>{t('photo.library')}</span>
       </FileTrigger>
     </div>

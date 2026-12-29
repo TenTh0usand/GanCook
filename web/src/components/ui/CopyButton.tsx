@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { CheckIcon, CopyIcon } from '@/components/icons';
 import { cn } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { useT } from '@/i18n';
 
 export interface CopyButtonProps {
@@ -39,7 +39,7 @@ export async function copyTextSafe(text: string): Promise<boolean> {
 
 /**
  * Copy-to-checkmark spring morph (grid-area 1/1 stack,
- * scale 0.25->1, blur 4px->0 gated by useReducedMotion()).
+ * scale 0.25->1, blur 4px->0 gated by useLiveReducedMotion()).
  */
 export function CopyButton({
   text,
@@ -49,7 +49,7 @@ export function CopyButton({
   className,
 }: CopyButtonProps) {
   const t = useT();
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -78,15 +78,15 @@ export function CopyButton({
       onClick={handleCopy}
       aria-label={copied ? t('common.copied') : label ?? t('common.copy')}
       className={cn(
-        'inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer select-none items-center justify-center rounded-full',
-        'transition-[transform,opacity] duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
+        'group/copy inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer select-none items-center justify-center rounded-full',
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
         className,
       )}
     >
       <span
+        data-press-inner="true"
         className={cn(
-          'inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-colors duration-150',
+          'inline-flex items-center justify-center gap-1.5 rounded-full border font-medium transition-[transform,scale,background-color,border-color,color] duration-100 ease-[var(--ease-out)] group-active/copy:scale-[0.96] motion-reduce:transition-none motion-reduce:group-active/copy:scale-100',
           size === 'sm' ? 'h-[34px] px-3 text-[12px]' : 'h-[40px] px-3.5 text-[13px]',
           copied
             ? 'border-[var(--tone-success-border)] bg-success-bg/70 text-success'
@@ -101,10 +101,10 @@ export function CopyButton({
                 initial={hidden}
                 animate={shown}
                 exit={hidden}
-                transition={SPRINGS.snappy}
+                transition={reduce ? { duration: 0.08 } : SPRINGS.snappy}
                 className="[grid-area:1/1] flex items-center justify-center"
               >
-                <CheckIcon size={14} strokeWidth={2.3} />
+                <CheckIcon size={14} strokeWidth={2.3} triggerKey="copied" />
               </m.span>
             ) : (
               <m.span
@@ -112,7 +112,7 @@ export function CopyButton({
                 initial={hidden}
                 animate={shown}
                 exit={hidden}
-                transition={SPRINGS.snappy}
+                transition={reduce ? { duration: 0.08 } : SPRINGS.snappy}
                 className="[grid-area:1/1] flex items-center justify-center"
               >
                 <CopyIcon size={14} />

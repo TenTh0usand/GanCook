@@ -1,4 +1,4 @@
-import { prefersReducedMotion } from './motion';
+import { prefersReducedMotion, subscribeReducedMotion } from './motion';
 
 const SPEND_GLYPHS = ['💸', '💵', '💰', '🪙'] as const;
 
@@ -207,12 +207,28 @@ function createSavedPill(x: number, y: number, label: string): HTMLSpanElement {
 
 function cleanupAfter(overlay: HTMLDivElement, anims: Animation[], maxWaitMs: number): void {
   let removed = false;
+  let unsubscribe: (() => void) | null = null;
   const done = () => {
     if (removed) return;
     removed = true;
+    unsubscribe?.();
+    unsubscribe = null;
+    for (const a of anims) {
+      try {
+        a.cancel();
+      } catch {
+        // ignore already-finished animations
+      }
+    }
     overlay.remove();
   };
   const timer = window.setTimeout(done, maxWaitMs);
+  unsubscribe = subscribeReducedMotion((isReduced) => {
+    if (isReduced) {
+      window.clearTimeout(timer);
+      done();
+    }
+  });
   Promise.allSettled(anims.map((a) => a.finished)).finally(() => {
     window.clearTimeout(timer);
     done();

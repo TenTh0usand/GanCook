@@ -1,18 +1,20 @@
 import {
   useCallback,
+  useEffect,
   useImperativeHandle,
   useRef,
   type CSSProperties,
   type ForwardedRef,
+  type KeyboardEvent,
   type MouseEvent,
   type MouseEventHandler,
   type PointerEvent,
 } from "react";
 import {
   useAnimation,
-  useReducedMotion,
   type MotionStyle,
 } from "motion/react";
+import { subscribeReducedMotion, useLiveReducedMotion } from "@/lib/motion";
 
 export interface AnimatedIconHandle {
   startAnimation: () => void;
@@ -23,9 +25,18 @@ export interface AnimatedIconProps {
   size?: number;
   color?: string;
   strokeWidth?: number;
+  /** Speed multiplier (1 = default spec speed; never pass milliseconds). */
   duration?: number;
   isAnimated?: boolean;
   duotone?: boolean;
+  /** Semantic active state: transitioning false -> true triggers a one-shot activation animation. */
+  active?: boolean;
+  /** Play once immediately on mount when mounted already active (e.g., conditional CheckIcon). */
+  playOnMount?: boolean;
+  /** Declarative trigger token: changing this value replays the icon animation once. */
+  triggerKey?: number | string;
+  /** Disabled actions never play activation/success animations. */
+  disabled?: boolean;
   className?: string;
   fill?: string;
   style?: CSSProperties;
@@ -36,6 +47,10 @@ export interface AnimatedIconProps {
 }
 
 export interface IconTriggerOptions {
+  active?: boolean;
+  playOnMount?: boolean;
+  triggerKey?: number | string;
+  disabled?: boolean;
   onMouseEnter?: MouseEventHandler<SVGSVGElement>;
   onMouseLeave?: MouseEventHandler<SVGSVGElement>;
 }
@@ -44,6 +59,15 @@ export const DEFAULT_ICON_SIZE = 20;
 export const DEFAULT_STROKE_WIDTH = 1.75;
 export const DUOTONE_FILL_OPACITY = 0.14;
 export const ICON_EASE: [number, number, number, number] = [0.2, 0, 0, 1];
+
+/**
+ * Guard duration multiplier so an accidental millisecond value (e.g. 300)
+ * never stalls an icon animation; spec contract keeps `duration` as a multiplier.
+ */
+export function normalizeIconDuration(duration = 1): number {
+  if (!Number.isFinite(duration) || duration <= 0) return 1;
+  return duration > 10 ? 1 : duration;
+}
 
 export function duotoneFillProps(duotone?: boolean): {
   fill?: string;
@@ -66,21 +90,24 @@ export function viewBoxOrigin(x: number, y: number): MotionStyle {
   };
 }
 
-function isHoverCapable(): boolean {
+function isFineHoverPointer(): boolean {
   if (
     typeof window === "undefined" ||
     typeof window.matchMedia !== "function"
   ) {
     return false;
   }
-  return window.matchMedia("(hover: hover)").matches;
+  return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 }
 
 /**
  * Shared animation controller hook for GanCook v2 animated icons.
- * Respects `useReducedMotion()` and `isAnimated`, exposes imperative
- * `startAnimation`/`stopAnimation` handles, and limits self-hover to
- * hover-capable pointers when not controlled by a parent ref.
+ * - Touch, click, keyboard, and semantic state (`active`/`triggerKey`) ALL trigger animations
+ *   regardless of `(hover: hover)` or PWA/dark mode.
+ * - Hover on `<svg>` acts only as an additional fine-pointer preview when uncontrolled.
+ * - Live-syncs with `prefers-reduced-motion: reduce`: cancels immediately on reduce and
+ *   resumes on the very next activation when restored to `no-preference`.
+ * - Resets to `"normal"` before starting `"animate"` so repeated touch/click triggers always replay.
  */
 export function useIconTrigger(
   isAnimated = true,
@@ -88,21 +115,63 @@ export function useIconTrigger(
   options?: IconTriggerOptions,
 ) {
   const controls = useAnimation();
-  const prefersReducedMotion = useReducedMotion();
+  const hookReduced = useLiveReducedMotion();
   const isControlledRef = useRef(false);
-  const canAnimate = isAnimated && !prefersReducedMotion;
+  const disabled = Boolean(options?.disabled);
+  const canAnimate = isAnimated && !disabled && !hookReduced;
 
   const onMouseEnterProp = options?.onMouseEnter;
   const onMouseLeaveProp = options?.onMouseLeave;
 
   const startAnimation = useCallback(() => {
-    if (!canAnimate) return;
+    if (!isAnimated || disabled || hookReduced) {
+      controls.set("normal");
+      return;
+    }
+    controls.set("normal");
     void controls.start("animate");
-  }, [canAnimate, controls]);
+  }, [controls, disabled, hookReduced, isAnimated]);
 
   const stopAnimation = useCallback(() => {
     void controls.start("normal");
   }, [controls]);
+
+  // Live reduced-motion preference listener: cancel in-flight icon animation on reduce
+  useEffect(() => {
+    if (hookReduced) {
+      controls.set("normal");
+    }
+    return subscribeReducedMotion((reduced) => {
+      if (reduced) {
+        controls.set("normal");
+      }
+    });
+  }, [controls, hookReduced]);
+
+  // Semantic activation: play once when `active` transitions false -> true
+  // (or immediately on mount when `playOnMount` is true and icon mounts already active)
+  const prevActiveRef = useRef<boolean | undefined>(
+    options?.playOnMount ? false : options?.active,
+  );
+  useEffect(() => {
+    const nextActive = options?.active;
+    if (nextActive && !prevActiveRef.current) {
+      startAnimation();
+    } else if (nextActive === false && prevActiveRef.current) {
+      stopAnimation();
+    }
+    prevActiveRef.current = nextActive;
+  }, [options?.active, startAnimation, stopAnimation]);
+
+  // Declarative replay token: play once whenever `triggerKey` changes (after initial mount)
+  const prevTriggerKeyRef = useRef<number | string | undefined>(options?.triggerKey);
+  useEffect(() => {
+    const nextKey = options?.triggerKey;
+    if (nextKey !== undefined && nextKey !== prevTriggerKeyRef.current) {
+      startAnimation();
+    }
+    prevTriggerKeyRef.current = nextKey;
+  }, [options?.triggerKey, startAnimation]);
 
   useImperativeHandle(
     ref,
@@ -118,17 +187,17 @@ export function useIconTrigger(
 
   const handleMouseEnter = useCallback(
     (e: MouseEvent<SVGSVGElement>) => {
-      if (!isControlledRef.current && canAnimate && isHoverCapable()) {
-        void controls.start("animate");
+      if (!isControlledRef.current && canAnimate && isFineHoverPointer()) {
+        startAnimation();
       }
       onMouseEnterProp?.(e);
     },
-    [canAnimate, controls, onMouseEnterProp],
+    [canAnimate, onMouseEnterProp, startAnimation],
   );
 
   const handleMouseLeave = useCallback(
     (e: MouseEvent<SVGSVGElement>) => {
-      if (!isControlledRef.current && isHoverCapable()) {
+      if (!isControlledRef.current && isFineHoverPointer()) {
         void controls.start("normal");
       }
       onMouseLeaveProp?.(e);
@@ -139,7 +208,7 @@ export function useIconTrigger(
   return {
     controls,
     canAnimate,
-    prefersReducedMotion: Boolean(prefersReducedMotion),
+    prefersReducedMotion: Boolean(hookReduced),
     startAnimation,
     stopAnimation,
     handleMouseEnter,
@@ -148,18 +217,23 @@ export function useIconTrigger(
 }
 
 /**
- * Parent-side hover trigger helper (animateicons pattern).
- * Drives an icon's imperative handle on mouse/pen hover while avoiding
- * sticky hover states on touch pointers.
+ * Parent-side unified icon trigger helper:
+ * - Fine pointers (mouse/pen): hover previews animation and resets on leave.
+ * - Touch/click/keyboard: semantic activation triggers animation cleanly without
+ *   double-firing between pointerDown and click, and skips disabled elements.
  */
-export function useIconHover<T extends HTMLElement = HTMLElement>() {
+export function useIconHover<T extends HTMLElement = HTMLElement>(disabled = false) {
   const ref = useRef<AnimatedIconHandle>(null);
 
-  const onPointerEnter = useCallback((e: PointerEvent<T>) => {
-    if (e.pointerType === "mouse" || e.pointerType === "pen") {
-      ref.current?.startAnimation();
-    }
-  }, []);
+  const onPointerEnter = useCallback(
+    (e: PointerEvent<T>) => {
+      if (disabled) return;
+      if (e.pointerType === "mouse" || e.pointerType === "pen") {
+        ref.current?.startAnimation();
+      }
+    },
+    [disabled],
+  );
 
   const onPointerLeave = useCallback((e: PointerEvent<T>) => {
     if (e.pointerType === "mouse" || e.pointerType === "pen") {
@@ -167,11 +241,42 @@ export function useIconHover<T extends HTMLElement = HTMLElement>() {
     }
   }, []);
 
+  const onPointerDown = useCallback(
+    (e: PointerEvent<T>) => {
+      if (disabled) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      ref.current?.startAnimation();
+    },
+    [disabled],
+  );
+
+  const onKeyDown = useCallback(
+    (e: KeyboardEvent<T>) => {
+      if (disabled) return;
+      if (e.key === "Enter" || e.key === " ") {
+        ref.current?.startAnimation();
+      }
+    },
+    [disabled],
+  );
+
+  const trigger = useCallback(() => {
+    if (disabled) return;
+    ref.current?.startAnimation();
+  }, [disabled]);
+
   return {
     ref,
+    trigger,
     triggerProps: {
       onPointerEnter,
       onPointerLeave,
+    },
+    activationProps: {
+      onPointerEnter,
+      onPointerLeave,
+      onPointerDown,
+      onKeyDown,
     },
   };
 }

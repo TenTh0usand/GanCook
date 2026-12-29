@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   CheckIcon,
   PlusIcon,
@@ -8,7 +8,7 @@ import {
 import { AvatarStack } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { DUTY_KINDS, ROLE_META } from '@/lib/roles';
 import type { DutyKind, MealDetail } from '@/lib/types';
 
@@ -27,7 +27,7 @@ const DUTY_DOT_VAR: Record<DutyKind, string> = {
 };
 
 function AnimatedDutyGlyph({ active }: { active: boolean }) {
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
   const checkRef = useRef<AnimatedIconHandle>(null);
 
   useEffect(() => {
@@ -48,7 +48,7 @@ function AnimatedDutyGlyph({ active }: { active: boolean }) {
             transition={reduce ? { duration: 0.1 } : SPRINGS.snappy}
             className="inline-flex items-center justify-center"
           >
-            <CheckIcon ref={checkRef} size={13} strokeWidth={2.5} />
+            <CheckIcon ref={checkRef} size={13} strokeWidth={2.5} active={active} />
           </m.span>
         ) : (
           <m.span
@@ -129,18 +129,19 @@ export function MealRolesCard({
                 )}
               </div>
 
-              {/* Outer >=44x44 touch target wrapping a compact visual pill */}
+              {/* Outer >=44x44 touch target wrapping a compact visual pill (press scale on inner pill only) */}
               <button
                 type="button"
                 data-role-toggle={kind}
                 disabled={busy}
                 aria-pressed={active}
                 onClick={() => onToggleDuty(kind)}
-                className="group/role -my-1 -mr-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer select-none items-center justify-center rounded-[10px] px-1 transition-transform duration-150 ease-[var(--ease-out)] not-disabled:active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)] disabled:opacity-50"
+                className="group/role -my-1 -mr-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer select-none items-center justify-center rounded-[10px] px-1 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)] disabled:opacity-50"
               >
                 <span
+                  data-press-inner="true"
                   className={cn(
-                    'inline-flex h-[34px] items-center gap-1 rounded-full border px-3 text-[13px] font-medium transition-colors duration-150',
+                    'inline-flex h-[34px] items-center gap-1 rounded-full border px-3 text-[13px] font-medium transition-[background-color,border-color,color,transform,scale] duration-150 ease-[var(--ease-out)] group-active/role:scale-[0.94] motion-reduce:group-active/role:scale-100',
                     active
                       ? cn('border-transparent font-semibold', meta.bgClass, meta.fgClass)
                       : 'border-hairline bg-canvas text-ink group-hover/role:bg-surface-muted',

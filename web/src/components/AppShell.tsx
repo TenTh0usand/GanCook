@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { m, useReducedMotion } from 'motion/react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { LayoutGroup, m, useAnimationControls } from 'motion/react';
 import {
   CalendarIcon,
   ChartBarBigIcon,
@@ -16,7 +16,7 @@ import { BowlMark } from '@/components/illustrations/KitchenArt';
 import { Avatar } from '@/components/ui/Avatar';
 import { useApp } from '@/context/AppContext';
 import { cn } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { DURATIONS, EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { useT } from '@/i18n';
 
 interface NavTab {
@@ -82,6 +82,13 @@ function isWideRoute(pathname: string): boolean {
   );
 }
 
+function getRouteDepth(pathname: string): number {
+  if (/^\/meals\/[^/]+\/order\/?$/.test(pathname)) return 2;
+  if (/^\/meals\/[^/]+\/?$/.test(pathname)) return 1;
+  if (pathname.startsWith('/admin')) return 1;
+  return 0;
+}
+
 function DockItem({
   tab,
   active,
@@ -91,30 +98,60 @@ function DockItem({
   active: boolean;
   label: string;
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
+  const [pressed, setPressed] = useState(false);
   const { Icon } = tab;
+  const releasePress = () => setPressed(false);
 
   return (
     <Link
       to={tab.to}
       aria-current={active ? 'page' : undefined}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        setPressed(true);
+      }}
+      onPointerUp={releasePress}
+      onPointerCancel={releasePress}
+      onPointerLeave={releasePress}
+      onBlur={releasePress}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') setPressed(true);
+      }}
+      onKeyUp={releasePress}
       className={cn(
         'relative flex h-[56px] min-w-0 flex-1 select-none flex-col items-center justify-center gap-[2px] rounded-[40px]',
-        'transition-colors duration-150 ease-[var(--ease-out)] active:scale-[0.96]',
+        'transition-colors duration-150 ease-[var(--ease-out)]',
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
         active ? 'text-brand-text' : 'text-ink-muted hover:text-ink',
       )}
     >
       {active && (
         <m.span
-          layoutId="dock-active-pill"
+          data-dock-pill="true"
+          layoutId="mobile-dock-active-pill"
           transition={reduce ? { duration: 0 } : SPRINGS.gentle}
           className="absolute inset-0 rounded-[40px] bg-brand-wash"
         />
       )}
-      <span className="relative z-10 flex items-center justify-center">
-        <Icon size={23} duotone={active} strokeWidth={active ? 2.1 : 1.7} />
-      </span>
+      <m.span
+        animate={reduce ? { scale: 1 } : { scale: pressed ? 0.94 : 1 }}
+        transition={
+          reduce
+            ? { duration: 0 }
+            : pressed
+              ? { duration: DURATIONS.press, ease: EASINGS.out }
+              : SPRINGS.snappy
+        }
+        className="relative z-10 flex items-center justify-center"
+      >
+        <Icon
+          size={23}
+          duotone={active}
+          active={active}
+          strokeWidth={active ? 2.1 : 1.7}
+        />
+      </m.span>
       <span
         className={cn(
           'relative z-10 text-[11.5px] leading-[15px]',
@@ -123,6 +160,78 @@ function DockItem({
       >
         {label}
       </span>
+    </Link>
+  );
+}
+
+function SidebarItem({
+  tab,
+  active,
+  label,
+}: {
+  tab: NavTab;
+  active: boolean;
+  label: string;
+}) {
+  const reduce = useLiveReducedMotion();
+  const [pressed, setPressed] = useState(false);
+  const { Icon } = tab;
+  const releasePress = () => setPressed(false);
+
+  return (
+    <Link
+      to={tab.to}
+      aria-current={active ? 'page' : undefined}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        setPressed(true);
+      }}
+      onPointerUp={releasePress}
+      onPointerCancel={releasePress}
+      onPointerLeave={releasePress}
+      onBlur={releasePress}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') setPressed(true);
+      }}
+      onKeyUp={releasePress}
+      className={cn(
+        'relative flex h-[46px] items-center gap-3.5 rounded-[13px] px-4 text-[16px] transition-colors duration-150',
+        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+        active
+          ? 'font-semibold text-ink'
+          : 'font-normal text-ink-muted hover:bg-surface-hover/60 hover:text-ink',
+      )}
+    >
+      {active && (
+        <m.span
+          data-sidebar-pill="true"
+          layoutId="desktop-sidebar-active-pill"
+          transition={reduce ? { duration: 0 } : SPRINGS.gentle}
+          className="absolute inset-0 rounded-[13px] bg-sidebar-active"
+        />
+      )}
+      <m.span
+        animate={reduce ? { scale: 1 } : { scale: pressed ? 0.94 : 1 }}
+        transition={
+          reduce
+            ? { duration: 0 }
+            : pressed
+              ? { duration: DURATIONS.press, ease: EASINGS.out }
+              : SPRINGS.snappy
+        }
+        className={cn(
+          'relative z-10 flex items-center justify-center',
+          active && 'text-brand-text',
+        )}
+      >
+        <Icon
+          size={20}
+          duotone={active}
+          active={active}
+          strokeWidth={active ? 2.05 : 1.75}
+        />
+      </m.span>
+      <span className="relative z-10">{label}</span>
     </Link>
   );
 }
@@ -145,29 +254,18 @@ function DesktopSidebar() {
         <span className="truncate">{familyName || 'GanCook'}</span>
       </Link>
 
-      <nav className="grid gap-1.5">
-        {NAV_TABS.map((tab) => {
-          const active = tab.match(location.pathname);
-          const { Icon } = tab;
-          return (
-            <Link
+      <LayoutGroup id="desktop-sidebar-nav">
+        <nav className="grid gap-1.5">
+          {NAV_TABS.map((tab) => (
+            <SidebarItem
               key={tab.to}
-              to={tab.to}
-              aria-current={active ? 'page' : undefined}
-              className={cn(
-                'flex h-[46px] items-center gap-3.5 rounded-[13px] px-4 text-[16px] transition-colors duration-150',
-                'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                active
-                  ? 'bg-sidebar-active font-semibold text-ink'
-                  : 'font-normal text-ink-muted hover:bg-surface-hover/60 hover:text-ink',
-              )}
-            >
-              <Icon size={20} strokeWidth={active ? 2.05 : 1.75} />
-              <span>{t(tab.labelKey)}</span>
-            </Link>
-          );
-        })}
-      </nav>
+              tab={tab}
+              active={tab.match(location.pathname)}
+              label={t(tab.labelKey)}
+            />
+          ))}
+        </nav>
+      </LayoutGroup>
 
       {user && (
         <Link
@@ -187,9 +285,80 @@ function DesktopSidebar() {
 
 export function AppShell() {
   const location = useLocation();
+  const navType = useNavigationType();
+  const reduce = useLiveReducedMotion();
   const t = useT();
   const hideDock = isDockHiddenRoute(location.pathname);
   const wide = isWideRoute(location.pathname);
+
+  // Track previous pathname cleanly and drive directional route entrance without remounting <Outlet />
+  const prevPathRef = useRef<string>(location.pathname);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const stageSeqRef = useRef(0);
+  const stageControls = useAnimationControls();
+
+  useLayoutEffect(() => {
+    const prevPath = prevPathRef.current;
+    if (prevPath === location.pathname) return;
+    prevPathRef.current = location.pathname;
+    const seq = ++stageSeqRef.current;
+
+    if (reduce) {
+      stageControls.stop();
+      stageControls.set({ opacity: 1, x: 0, y: 0 });
+      if (stageRef.current) stageRef.current.style.transform = '';
+      return;
+    }
+
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024;
+    const prevDepth = getRouteDepth(prevPath);
+    const currDepth = getRouteDepth(location.pathname);
+
+    let routeInitial: { opacity: number; x: number; y: number };
+    let routeDuration: number;
+
+    if (navType === 'POP') {
+      // Native browser/iOS edge-back: subtle opacity settle only, never double-slide
+      routeInitial = { opacity: 0.92, x: 0, y: 0 };
+      routeDuration = 0.12;
+    } else if (currDepth > prevDepth) {
+      // Entering detail / order / admin: from right 16px (8px desktop), 250ms; start opacity 0.85 to avoid white flash
+      routeInitial = { opacity: 0.85, x: isDesktop ? 8 : 16, y: 0 };
+      routeDuration = DURATIONS.base;
+    } else if (currDepth < prevDepth) {
+      // In-app back button to shallower route: from left 12px (6px desktop), 200ms
+      routeInitial = { opacity: 0.85, x: isDesktop ? -6 : -12, y: 0 };
+      routeDuration = DURATIONS.backEnter;
+    } else {
+      // Peer 6-Tab switch: upward 4px (2px desktop), 180ms; start opacity 0.85 to preserve warm canvas without white flash
+      routeInitial = { opacity: 0.85, x: 0, y: isDesktop ? 2 : 4 };
+      routeDuration = DURATIONS.tabEnter;
+    }
+
+    stageControls.stop();
+    stageControls.set(routeInitial);
+    void stageControls
+      .start({
+        opacity: 1,
+        x: 0,
+        y: 0,
+        transition: { duration: routeDuration, ease: EASINGS.out },
+      })
+      .then(() => {
+        if (stageSeqRef.current === seq && stageRef.current) {
+          stageRef.current.style.transform = '';
+        }
+      });
+  }, [location.pathname, navType, reduce, stageControls]);
+
+  useEffect(() => {
+    if (reduce) {
+      stageSeqRef.current += 1;
+      stageControls.stop();
+      stageControls.set({ opacity: 1, x: 0, y: 0 });
+      if (stageRef.current) stageRef.current.style.transform = '';
+    }
+  }, [reduce, stageControls]);
 
   // Sync visualViewport height & soft-keyboard offset for iPhone Safari / standalone PWA
   useEffect(() => {
@@ -236,12 +405,18 @@ export function AppShell() {
       {!hideDock && <DesktopSidebar />}
 
       <main
-        className="gc-shell"
+        className="gc-shell overflow-x-clip"
         data-wide={wide ? 'true' : undefined}
         data-dock={hideDock ? 'hidden' : 'visible'}
         data-sidebar={!hideDock ? 'true' : undefined}
       >
-        <Outlet />
+        <m.div
+          ref={stageRef}
+          data-route-stage="true"
+          animate={stageControls}
+        >
+          <Outlet />
+        </m.div>
       </main>
 
       {!hideDock && (
@@ -255,16 +430,18 @@ export function AppShell() {
             className="gc-mobile-dock pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-[13px] lg:hidden"
             style={{ paddingBottom: 'max(18px, calc(var(--safe-b) + 12px))' }}
           >
-            <div className="gc-glass-bar pointer-events-auto flex h-[66px] w-full max-w-[404px] items-center rounded-[50px] p-[5px]">
-              {NAV_TABS.map((tab) => (
-                <DockItem
-                  key={tab.to}
-                  tab={tab}
-                  active={tab.match(location.pathname)}
-                  label={t(tab.labelKey)}
-                />
-              ))}
-            </div>
+            <LayoutGroup id="mobile-dock-nav">
+              <div className="gc-glass-bar pointer-events-auto flex h-[66px] w-full max-w-[404px] items-center rounded-[50px] p-[5px]">
+                {NAV_TABS.map((tab) => (
+                  <DockItem
+                    key={tab.to}
+                    tab={tab}
+                    active={tab.match(location.pathname)}
+                    label={t(tab.labelKey)}
+                  />
+                ))}
+              </div>
+            </LayoutGroup>
           </nav>
         </>
       )}
@@ -296,13 +473,17 @@ export function PageHeader({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <button
             type="button"
+            data-page-back="true"
             aria-label={t('common.back')}
             onClick={() =>
               typeof backTo === 'number' ? navigate(backTo) : navigate(backTo)
             }
-            className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full -ms-0.5 text-ink transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+            className="group/back inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full -ms-0.5 text-ink focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
           >
-            <span className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted">
+            <span
+              data-press-inner="true"
+              className="inline-flex size-10 items-center justify-center rounded-full bg-surface-muted transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/back:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/back:scale-100"
+            >
               <ChevronLeftIcon size={21} strokeWidth={2} />
             </span>
           </button>

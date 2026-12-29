@@ -1,27 +1,88 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { AppShell } from '@/components/AppShell';
 import { PageSkeleton, ToastProvider } from '@/components/ui';
 import { AppProvider, useApp } from '@/context/AppContext';
 import { I18nProvider } from '@/i18n';
-import { SPRINGS } from '@/lib/motion';
+import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import LandingPage from '@/pages/LandingPage';
 import LoginPage from '@/pages/LoginPage';
 import SetupPage from '@/pages/SetupPage';
 
-const HomePage = lazy(() => import('@/pages/HomePage'));
-const MealsPage = lazy(() => import('@/pages/MealsPage'));
-const MealDetailPage = lazy(() => import('@/pages/MealDetailPage'));
-const MealOrderPage = lazy(() => import('@/pages/MealOrderPage'));
-const PrepPage = lazy(() => import('@/pages/PrepPage'));
-const DishesPage = lazy(() => import('@/pages/DishesPage'));
-const StatsPage = lazy(() => import('@/pages/StatsPage'));
-const MePage = lazy(() => import('@/pages/MePage'));
+function preloadableLazy(
+  loader: () => Promise<{ default: React.ComponentType }>,
+) {
+  let Loaded: React.ComponentType | null = null;
+  let promise: Promise<{ default: React.ComponentType }> | null = null;
+  const preload = () => {
+    if (!promise) {
+      promise = loader().then((mod) => {
+        Loaded = mod.default;
+        return mod;
+      });
+    }
+    return promise;
+  };
+  const LazyComp = lazy(preload);
+  function RouteComponent() {
+    if (Loaded) return <Loaded />;
+    return <LazyComp />;
+  }
+  return { Component: RouteComponent, preload };
+}
+
+const homeRoute = preloadableLazy(() => import('@/pages/HomePage'));
+const mealsRoute = preloadableLazy(() => import('@/pages/MealsPage'));
+const mealDetailRoute = preloadableLazy(() => import('@/pages/MealDetailPage'));
+const mealOrderRoute = preloadableLazy(() => import('@/pages/MealOrderPage'));
+const prepRoute = preloadableLazy(() => import('@/pages/PrepPage'));
+const dishesRoute = preloadableLazy(() => import('@/pages/DishesPage'));
+const statsRoute = preloadableLazy(() => import('@/pages/StatsPage'));
+const meRoute = preloadableLazy(() => import('@/pages/MePage'));
 const AdminPage = lazy(() => import('@/pages/AdminPage'));
+
+const HomePage = homeRoute.Component;
+const MealsPage = mealsRoute.Component;
+const MealDetailPage = mealDetailRoute.Component;
+const MealOrderPage = mealOrderRoute.Component;
+const PrepPage = prepRoute.Component;
+const DishesPage = dishesRoute.Component;
+const StatsPage = statsRoute.Component;
+const MePage = meRoute.Component;
+
+let coreChunksWarmed = false;
+function warmCoreRouteChunks(): void {
+  if (coreChunksWarmed) return;
+  coreChunksWarmed = true;
+  // Stagger preloads in small batches so we never saturate HTTP/1.1's 6-socket
+  // pool while the current page fetches its own API data and hero photos.
+  void Promise.allSettled([
+    mealDetailRoute.preload(),
+    mealsRoute.preload(),
+    homeRoute.preload(),
+  ]).then(() =>
+    Promise.allSettled([
+      prepRoute.preload(),
+      dishesRoute.preload(),
+      statsRoute.preload(),
+      meRoute.preload(),
+      mealOrderRoute.preload(),
+    ]),
+  );
+}
 
 function RequireAuth() {
   const { loading, setupNeeded, user } = useApp();
+
+  // Warm primary tab & detail route chunks in the background after auth settles
+  // so route enter animations glide real content instead of a Suspense skeleton flash.
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setTimeout(warmCoreRouteChunks, 60);
+    return () => window.clearTimeout(timer);
+  }, [user]);
+
   if (loading) {
     return (
       <div className="gc-shell">
@@ -42,9 +103,18 @@ function RequireAdmin() {
 }
 
 export default function App() {
+  const liveReduced = useLiveReducedMotion();
+
   return (
     <LazyMotion features={domMax} strict>
-      <MotionConfig reducedMotion="user" transition={SPRINGS.snappy}>
+      {/* Keep MotionConfig.reducedMotion="never" because framer-motion@12.43.0
+          captures reducedMotionConfig only once on VisualElement mount (never updates on toggle).
+          All Motion components, icons, CSS, and WAAPI subscribe live to `useLiveReducedMotion()`
+          + `subscribeReducedMotion()` so bidirectional runtime toggles take effect immediately without remounting. */}
+      <MotionConfig
+        reducedMotion="never"
+        transition={liveReduced ? { duration: 0 } : SPRINGS.snappy}
+      >
         <I18nProvider>
           <AppProvider>
             <ToastProvider>

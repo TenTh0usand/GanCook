@@ -5,6 +5,7 @@ export {
   DUOTONE_FILL_OPACITY,
   duotoneFillProps,
   ICON_EASE,
+  normalizeIconDuration,
   useIconHover,
   useIconTrigger,
   viewBoxOrigin,
@@ -62,3 +63,15 @@ export {
   UploadIcon,
   XIcon,
 } from "./action-icons";
+
+export {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  GridIcon,
+  ListIcon,
+  MoreDotsIcon,
+  PinIcon,
+  SecretEyeIcon,
+  TuneIcon,
+} from "./glyph-icons";

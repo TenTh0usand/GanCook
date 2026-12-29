@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { AnimatePresence, m } from 'motion/react';
 import {
   CheckIcon,
   ChefHatIcon,
   FlameIcon,
+  MoreDotsIcon,
   RefreshCwIcon,
   StarIcon,
   StoreIcon,
   Trash2Icon,
   UtensilsIcon,
   XIcon,
+  useIconHover,
 } from '@/components/icons';
 import { PageHeader } from '@/components/AppShell';
 import { SteamBowlIcon } from '@/components/illustrations/KitchenArt';
@@ -42,7 +45,7 @@ import {
   formatTimeHHMM,
   uploadUrl,
 } from '@/lib/format';
-import { prefersReducedMotion } from '@/lib/motion';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import { MEAL_TYPE_MAP } from '@/lib/roles';
 import type {
   DutyKind,
@@ -51,16 +54,6 @@ import type {
   MealPhotoItem,
   MealStatus,
 } from '@/lib/types';
-
-function MoreDotsGlyph() {
-  return (
-    <svg width={20} height={20} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <circle cx="5" cy="12" r="1.65" />
-      <circle cx="12" cy="12" r="1.65" />
-      <circle cx="19" cy="12" r="1.65" />
-    </svg>
-  );
-}
 
 function StarMiniGlyph() {
   return (
@@ -76,6 +69,8 @@ export default function MealDetailPage() {
   const { user, members, today, timezone } = useApp();
   const { locale, t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
+  const moreDotsIcon = useIconHover();
 
   const [detail, setDetail] = useState<MealDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -382,7 +377,7 @@ export default function MealDetailPage() {
     requestAnimationFrame(() => {
       const el = document.getElementById('meal-reviews');
       el?.scrollIntoView({
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        behavior: reduce ? 'auto' : 'smooth',
         block: 'start',
       });
     });
@@ -468,9 +463,15 @@ export default function MealDetailPage() {
                 type="button"
                 aria-label={locale === 'en' ? 'More actions' : '更多操作'}
                 onClick={() => setManageSheetOpen(true)}
-                className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-transform duration-150 hover:bg-surface-hover active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
+                {...moreDotsIcon.activationProps}
+                className="group/more inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-muted text-ink transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]"
               >
-                <MoreDotsGlyph />
+                <span
+                  data-press-inner="true"
+                  className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/more:scale-[0.94] motion-reduce:group-active/more:scale-100"
+                >
+                  <MoreDotsIcon ref={moreDotsIcon.ref} size={20} active={manageSheetOpen} />
+                </span>
               </button>
             )}
           </div>
@@ -862,17 +863,35 @@ export default function MealDetailPage() {
                             aria-pressed={ord.orderedByMe}
                             aria-label={`${ord.dishName} +1`}
                             onClick={() => void handleQuickToggleOrder(ord.dishId)}
-                            className="group/plus -my-1 -mr-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] px-1 transition-transform duration-150 not-disabled:active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)] disabled:opacity-50"
+                            className="group/plus -my-1 -mr-1 inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] px-1 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)] disabled:opacity-50"
                           >
                             <span
+                              data-press-inner="true"
                               className={cn(
-                                'inline-flex h-[34px] min-w-[44px] items-center justify-center gap-1 rounded-full px-3 text-[13px] font-semibold transition-colors duration-150',
+                                'inline-flex h-[34px] min-w-[44px] items-center justify-center gap-1 rounded-full px-3 text-[13px] font-semibold transition-[background-color,color,transform,scale] duration-150 ease-[var(--ease-out)] group-active/plus:scale-[0.94] motion-reduce:group-active/plus:scale-100',
                                 ord.orderedByMe
                                   ? 'bg-brand text-brand-fg'
                                   : 'bg-surface-muted text-ink group-hover/plus:bg-surface-hover',
                               )}
                             >
-                              {ord.orderedByMe && <CheckIcon size={13} strokeWidth={2.6} />}
+                              <AnimatePresence initial={false} mode="popLayout">
+                                {ord.orderedByMe && (
+                                  <m.span
+                                    key="chk"
+                                    initial={reduce ? false : { opacity: 0, scale: 0.6 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+                                    transition={
+                                      reduce
+                                        ? { duration: 0.08 }
+                                        : { duration: 0.16, ease: EASINGS.out }
+                                    }
+                                    className="inline-flex items-center justify-center"
+                                  >
+                                    <CheckIcon size={13} strokeWidth={2.6} active={ord.orderedByMe} />
+                                  </m.span>
+                                )}
+                              </AnimatePresence>
                               <span>+1</span>
                             </span>
                           </button>

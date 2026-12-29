@@ -3,6 +3,7 @@ import { m, type Variants } from "motion/react";
 import {
   buildSvgBaseProps,
   ICON_EASE,
+  normalizeIconDuration,
   useIconTrigger,
   viewBoxOrigin,
   type AnimatedIconHandle,
@@ -22,11 +23,20 @@ const plusVariants: Variants = {
 
 export const PlusIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function PlusIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      active,
+      triggerKey,
+      disabled,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -39,7 +49,7 @@ export const PlusIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={plusVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         >
           <path d="M5 12h14" />
@@ -51,24 +61,34 @@ export const PlusIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
 );
 
 /* -------------------------------------------------------------------------- */
-/*  CheckIcon — stroke draws cleanly (pathLength 0 -> 1, 320ms)               */
+/*  CheckIcon — stroke draws short-to-long edge (M4 12 -> 9 17 -> 20 6)       */
 /* -------------------------------------------------------------------------- */
 const checkVariants: Variants = {
-  normal: { pathLength: 1, opacity: 1, transition: { duration: 0.15 } },
+  normal: { pathLength: 1, opacity: 1, transition: { duration: 0.12 } },
   animate: (d: number = 1) => ({
     pathLength: [0, 1],
-    opacity: [0.2, 1],
-    transition: { duration: 0.32 * d, ease: ICON_EASE },
+    opacity: [0.35, 1],
+    transition: { duration: 0.19 * d, ease: ICON_EASE },
   }),
 };
 
 export const CheckIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function CheckIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const {
+      duration = 1,
+      isAnimated = true,
+      active,
+      playOnMount,
+      triggerKey,
+      disabled,
+      onMouseEnter,
+      onMouseLeave,
+    } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, playOnMount, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -78,11 +98,11 @@ export const CheckIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
         onMouseLeave={handleMouseLeave}
       >
         <m.path
-          d="M20 6 9 17l-5-5"
+          d="M4 12 9 17 20 6"
           variants={checkVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
       </m.svg>
@@ -119,11 +139,12 @@ const trashBarsVariants: Variants = {
 
 export const Trash2Icon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function Trash2Icon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -136,7 +157,7 @@ export const Trash2Icon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={trashLidVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(3, 6)}
         >
           <path d="M3 6h18" />
@@ -147,14 +168,14 @@ export const Trash2Icon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={trashBinVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 22)}
         />
         <m.g
           variants={trashBarsVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 14)}
         >
           <line x1="10" x2="10" y1="11" y2="17" />
@@ -178,11 +199,12 @@ const uploadArrowVariants: Variants = {
 
 export const UploadIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function UploadIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -196,7 +218,7 @@ export const UploadIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={uploadArrowVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 9)}
         >
           <polyline points="17 8 12 3 7 8" />
@@ -220,11 +242,12 @@ const downloadArrowVariants: Variants = {
 
 export const DownloadIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function DownloadIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -238,7 +261,7 @@ export const DownloadIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={downloadArrowVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 9)}
         >
           <polyline points="7 10 12 15 17 10" />
@@ -250,7 +273,7 @@ export const DownloadIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
 );
 
 /* -------------------------------------------------------------------------- */
-/*  SearchIcon — lens tilts -10deg & zooms 1.08                               */
+/*  SearchIcon — handle tilts -8deg & zooms gently                            */
 /* -------------------------------------------------------------------------- */
 const searchVariants: Variants = {
   normal: {
@@ -259,19 +282,20 @@ const searchVariants: Variants = {
     transition: { duration: 0.2, ease: ICON_EASE },
   },
   animate: (d: number = 1) => ({
-    rotate: [0, -10, 4, 0],
-    scale: [1, 1.08, 1],
-    transition: { duration: 0.44 * d, ease: ICON_EASE },
+    rotate: [0, -8, 3, 0],
+    scale: [1, 1.06, 1],
+    transition: { duration: 0.38 * d, ease: ICON_EASE },
   }),
 };
 
 export const SearchIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function SearchIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -284,7 +308,7 @@ export const SearchIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={searchVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(11, 11)}
         >
           <circle cx="11" cy="11" r="8" />
@@ -318,11 +342,12 @@ const xBar2Variants: Variants = {
 
 export const XIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function XIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -336,7 +361,7 @@ export const XIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={xBar1Variants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
         <m.path
@@ -344,7 +369,7 @@ export const XIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={xBar2Variants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
       </m.svg>
@@ -375,11 +400,12 @@ const copyBackVariants: Variants = {
 
 export const CopyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function CopyIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -398,7 +424,7 @@ export const CopyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={copyFrontVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(15, 15)}
         />
         <m.path
@@ -406,7 +432,7 @@ export const CopyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={copyBackVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(9, 9)}
         />
       </m.svg>
@@ -427,11 +453,12 @@ const refreshVariants: Variants = {
 
 export const RefreshCwIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function RefreshCwIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -444,7 +471,7 @@ export const RefreshCwIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={refreshVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         >
           <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />

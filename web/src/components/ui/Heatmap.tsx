@@ -1,6 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, m, useAnimationControls } from 'motion/react';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/icons';
 import { cn, shiftDateYMD } from '@/lib/format';
+import { EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { ROLE_META } from '@/lib/roles';
 import type { RoleKind, StatsDayEntry } from '@/lib/types';
 import { useI18n } from '@/i18n';
@@ -226,6 +228,32 @@ export function Heatmap({
 
   const weekStart = activeWeekCells[0]?.date ?? today;
   const weekEnd = activeWeekCells[6]?.date ?? today;
+  const reduce = useLiveReducedMotion();
+  const [prevNavSeq, setPrevNavSeq] = useState(0);
+  const [nextNavSeq, setNextNavSeq] = useState(0);
+  const prevWeekIdxRef = useRef(activeWeekIdx);
+  const weekStripControls = useAnimationControls();
+
+  useLayoutEffect(() => {
+    const prev = prevWeekIdxRef.current;
+    prevWeekIdxRef.current = activeWeekIdx;
+    if (reduce || !expanded || prev === activeWeekIdx) return;
+    const dir = activeWeekIdx > prev ? 1 : -1;
+    weekStripControls.stop();
+    weekStripControls.set({ x: dir * 6, opacity: 0.72 });
+    void weekStripControls.start({
+      x: 0,
+      opacity: 1,
+      transition: { duration: 0.15, ease: EASINGS.out },
+    });
+  }, [activeWeekIdx, expanded, reduce, weekStripControls]);
+
+  useEffect(() => {
+    if (reduce) {
+      weekStripControls.stop();
+      weekStripControls.set({ x: 0, opacity: 1 });
+    }
+  }, [reduce, weekStripControls]);
 
   return (
     <div className={cn('mt-[20px]', className)} data-heatmap-role={role}>
@@ -312,7 +340,9 @@ export function Heatmap({
           );
         })}
         {expanded && (
-          <span
+          <m.span
+            layout={!reduce}
+            transition={reduce ? { duration: 0 } : SPRINGS.snappy}
             aria-hidden="true"
             data-heatmap-active-week={activeWeekIdx}
             style={{
@@ -373,99 +403,131 @@ export function Heatmap({
       </div>
 
       {/* Expanded 7-Day Large Touch Picker (Every Day Button >= 44x44 CSS px) */}
-      {expanded && (
-        <div
-          data-heatmap-week-picker={role}
-          className="-mx-1.5 mt-1 rounded-[18px] bg-surface-muted/70 px-1.5 pt-1.5 pb-3"
-        >
-          <div className="mb-1 flex items-center justify-between gap-1">
-            <button
-              type="button"
-              data-heatmap-prev-week={role}
-              disabled={activeWeekIdx <= 0}
-              aria-label={locale === 'en' ? 'Previous week' : '上一周'}
-              onClick={() => stepWeek(-1)}
-              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronLeftIcon size={17} strokeWidth={2} />
-            </button>
-
-            <span className="text-[12px] font-semibold tabular-nums text-ink-secondary">
-              {formatShortMD(weekStart)} – {formatShortMD(weekEnd)}
-            </span>
-
-            <button
-              type="button"
-              data-heatmap-next-week={role}
-              disabled={activeWeekIdx >= weeks - 1}
-              aria-label={locale === 'en' ? 'Next week' : '下一周'}
-              onClick={() => stepWeek(1)}
-              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronRightIcon size={17} strokeWidth={2} />
-            </button>
-          </div>
-
-          <div
-            role="listbox"
-            aria-label={
-              locale === 'en'
-                ? `${roleLabel} daily counts`
-                : `${roleLabel}每日次数`
-            }
-            className="grid grid-cols-7 gap-1"
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <m.div
+            key="heatmap-picker"
+            data-heatmap-week-picker={role}
+            initial={reduce ? false : { height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASINGS.exit } }}
+            transition={reduce ? { duration: 0 } : { duration: 0.2, ease: EASINGS.out }}
+            className="-mx-1.5 mt-1 overflow-hidden rounded-[18px] bg-surface-muted/70"
           >
-            {activeWeekCells.map((cell) => {
-              const selected = cell.date === activeDate;
-              const lvl = levelFor(cell.raw);
-              const dayNum = Number(cell.date.split('-')[2]);
-              const wkLabel = locale === 'en'
-                ? WEEK_SHORT_EN[cell.dayOfWeek]
-                : WEEK_SHORT_ZH[cell.dayOfWeek];
-              const ariaLabel = `${cell.date} · ${roleLabel}: ${cell.raw} ${t('stats.unitTimes')}`;
-
-              return (
+            <div className="px-1.5 pt-1.5 pb-3">
+              <div className="mb-1 flex items-center justify-between gap-1">
                 <button
-                  key={cell.date}
-                  ref={(node) => {
-                    if (node) dayBtnRefs.current.set(cell.date, node);
-                    else dayBtnRefs.current.delete(cell.date);
-                  }}
                   type="button"
-                  role="option"
-                  aria-selected={selected}
-                  aria-label={ariaLabel}
-                  data-heatmap-day={cell.date}
-                  disabled={cell.future}
-                  onClick={() => selectAndFocusDate(cell.date, false)}
-                  onKeyDown={(e) => handleKeyboardNav(e, true)}
-                  className={cn(
-                    'flex min-h-[48px] min-w-[44px] w-full cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[12px] text-[12px] tabular-nums transition-[transform,background-color,box-shadow] duration-150 active:scale-[0.95]',
-                    'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                    'disabled:cursor-not-allowed disabled:opacity-35',
-                    selected
-                      ? 'bg-canvas font-bold text-ink ring-2 ring-ink'
-                      : 'bg-canvas/70 text-ink-secondary hover:bg-canvas',
-                    cell.isToday && !selected && 'ring-[1.5px] ring-inset ring-ink/70',
-                  )}
+                  data-heatmap-prev-week={role}
+                  disabled={activeWeekIdx <= 0}
+                  aria-label={locale === 'en' ? 'Previous week' : '上一周'}
+                  onClick={() => {
+                    setPrevNavSeq((n) => n + 1);
+                    stepWeek(-1);
+                  }}
+                  className="group/wkprev inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-35"
                 >
-                  <span className="text-[10px] leading-none text-ink-muted">{wkLabel}</span>
-                  <span className="text-[13px] leading-tight font-semibold text-ink">{dayNum}</span>
                   <span
-                    aria-hidden="true"
-                    className="h-[5px] w-[14px] rounded-full"
-                    style={{
-                      backgroundColor: cell.future
-                        ? 'var(--hm-future)'
-                        : levelVars[lvl],
-                    }}
-                  />
+                    data-press-inner="true"
+                    className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/wkprev:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/wkprev:scale-100"
+                  >
+                    <ChevronLeftIcon size={17} strokeWidth={2} triggerKey={prevNavSeq} disabled={activeWeekIdx <= 0} />
+                  </span>
                 </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+
+                <span className="text-[12px] font-semibold tabular-nums text-ink-secondary">
+                  {formatShortMD(weekStart)} – {formatShortMD(weekEnd)}
+                </span>
+
+                <button
+                  type="button"
+                  data-heatmap-next-week={role}
+                  disabled={activeWeekIdx >= weeks - 1}
+                  aria-label={locale === 'en' ? 'Next week' : '下一周'}
+                  onClick={() => {
+                    setNextNavSeq((n) => n + 1);
+                    stepWeek(1);
+                  }}
+                  className="group/wknext inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <span
+                    data-press-inner="true"
+                    className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/wknext:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/wknext:scale-100"
+                  >
+                    <ChevronRightIcon size={17} strokeWidth={2} triggerKey={nextNavSeq} disabled={activeWeekIdx >= weeks - 1} />
+                  </span>
+                </button>
+              </div>
+
+              <m.div
+                data-heatmap-week-strip={role}
+                animate={weekStripControls}
+                role="listbox"
+                aria-label={
+                  locale === 'en'
+                    ? `${roleLabel} daily counts`
+                    : `${roleLabel}每日次数`
+                }
+                className="grid grid-cols-7 gap-1"
+              >
+                {activeWeekCells.map((cell) => {
+                  const selected = cell.date === activeDate;
+                  const lvl = levelFor(cell.raw);
+                  const dayNum = Number(cell.date.split('-')[2]);
+                  const wkLabel = locale === 'en'
+                    ? WEEK_SHORT_EN[cell.dayOfWeek]
+                    : WEEK_SHORT_ZH[cell.dayOfWeek];
+                  const ariaLabel = `${cell.date} · ${roleLabel}: ${cell.raw} ${t('stats.unitTimes')}`;
+
+                  return (
+                    <button
+                      key={cell.date}
+                      ref={(node) => {
+                        if (node) dayBtnRefs.current.set(cell.date, node);
+                        else dayBtnRefs.current.delete(cell.date);
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      aria-label={ariaLabel}
+                      data-heatmap-day={cell.date}
+                      disabled={cell.future}
+                      onClick={() => selectAndFocusDate(cell.date, false)}
+                      onKeyDown={(e) => handleKeyboardNav(e, true)}
+                      className={cn(
+                        'group/hmday flex min-h-[48px] min-w-[44px] w-full cursor-pointer flex-col items-center justify-center rounded-[12px] text-[12px] tabular-nums transition-[background-color,box-shadow] duration-150',
+                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                        'disabled:cursor-not-allowed disabled:opacity-35',
+                        selected
+                          ? 'bg-canvas font-bold text-ink ring-2 ring-ink'
+                          : 'bg-canvas/70 text-ink-secondary hover:bg-canvas',
+                        cell.isToday && !selected && 'ring-[1.5px] ring-inset ring-ink/70',
+                      )}
+                    >
+                      <span
+                        data-press-inner="true"
+                        className="flex flex-col items-center justify-center gap-0.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/hmday:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/hmday:scale-100"
+                      >
+                        <span className="text-[10px] leading-none text-ink-muted">{wkLabel}</span>
+                        <span className="text-[13px] leading-tight font-semibold text-ink">{dayNum}</span>
+                        <span
+                          aria-hidden="true"
+                          className="h-[5px] w-[14px] rounded-full"
+                          style={{
+                            backgroundColor: cell.future
+                              ? 'var(--hm-future)'
+                              : levelVars[lvl],
+                          }}
+                        />
+                      </span>
+                    </button>
+                  );
+                })}
+              </m.div>
+            </div>
+          </m.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

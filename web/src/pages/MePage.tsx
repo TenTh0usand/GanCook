@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, LayoutGroup, m } from 'motion/react';
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -11,6 +12,7 @@ import {
   SunIcon,
   useIconHover,
 } from '@/components/icons';
+import { EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { PageHeader } from '@/components/AppShell';
 import { ApiAccessSection } from '@/components/me/ApiAccessSection';
 import { EditProfileSheet } from '@/components/me/EditProfileSheet';
@@ -76,6 +78,7 @@ export default function MePage() {
   } = useApp();
   const { locale, setLocale, t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
 
   // Duties state
   const [duties, setDuties] = useState<DutiesData | null>(null);
@@ -95,6 +98,9 @@ export default function MePage() {
   const [pinSubmitting, setPinSubmitting] = useState(false);
 
   const [loggingOut, setLoggingOut] = useState(false);
+  const [schemeSeq, setSchemeSeq] = useState(0);
+  const [accentSeq, setAccentSeq] = useState(0);
+  const [localeSeq, setLocaleSeq] = useState(0);
 
   const pinRowHover = useIconHover<HTMLButtonElement>();
   const adminRowHover = useIconHover<HTMLButtonElement>();
@@ -222,13 +228,18 @@ export default function MePage() {
               type="button"
               onClick={() => setEditProfileOpen(true)}
               aria-label={t('profile.title')}
-              className="shrink-0 cursor-pointer rounded-full transition-transform duration-150 active:scale-[0.95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+              className="group/ava shrink-0 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             >
-              <Avatar
-                name={user.name}
-                avatarPath={user.avatarPath}
-                size="xl"
-              />
+              <span
+                data-press-inner="true"
+                className="block transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/ava:scale-[0.95] motion-reduce:group-active/ava:scale-100"
+              >
+                <Avatar
+                  name={user.name}
+                  avatarPath={user.avatarPath}
+                  size="xl"
+                />
+              </span>
             </button>
 
             <div className="min-w-0 flex-1">
@@ -281,51 +292,76 @@ export default function MePage() {
               {locale === 'zh' ? '外观与语言' : 'Appearance & Language'}
             </h2>
 
-            {/* Color Scheme */}
+            {/* Color Scheme — Independent LayoutGroup + 280ms layoutId spring slider */}
             <div className="space-y-2.5">
               <div className="text-[15px] font-semibold text-ink">
                 {t('me.colorScheme')}
               </div>
-              <div
-                role="radiogroup"
-                aria-label={t('me.colorScheme')}
-                className="grid grid-cols-3 gap-2"
-              >
-                {SCHEME_OPTIONS.map((opt) => {
-                  const active = colorScheme === opt.value;
-                  const Icon = opt.Icon;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setColorScheme(opt.value)}
-                      className={cn(
-                        'flex min-h-[48px] cursor-pointer select-none items-center justify-center gap-1.5 rounded-[14px] border px-2 text-[13px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
-                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                        active
-                          ? 'border-hairline-strong bg-surface font-semibold text-ink shadow-[var(--shadow-segment)]'
-                          : 'border-transparent bg-surface-muted/85 font-medium text-ink-muted hover:text-ink',
-                      )}
-                    >
-                      {active ? (
-                        <CheckIcon
-                          size={14}
-                          strokeWidth={2.6}
-                          className="shrink-0 text-brand-text"
-                        />
-                      ) : (
-                        <Icon size={14} className="shrink-0" />
-                      )}
-                      <span className="whitespace-nowrap">{t(opt.labelKey)}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <LayoutGroup id="me-color-scheme">
+                <div
+                  role="radiogroup"
+                  aria-label={t('me.colorScheme')}
+                  className="grid grid-cols-3 gap-2 rounded-[16px] bg-surface-muted/85 p-1"
+                >
+                  {SCHEME_OPTIONS.map((opt) => {
+                    const active = colorScheme === opt.value;
+                    const Icon = opt.Icon;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        data-me-scheme={opt.value}
+                        aria-checked={active}
+                        onClick={() => {
+                          if (colorScheme !== opt.value) setSchemeSeq((s) => s + 1);
+                          setColorScheme(opt.value);
+                        }}
+                        className={cn(
+                          'group/opt relative flex min-h-[44px] cursor-pointer select-none items-center justify-center rounded-[13px] px-2 text-[13px] transition-colors duration-150',
+                          'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                          active
+                            ? 'font-semibold text-ink'
+                            : 'font-medium text-ink-muted hover:text-ink',
+                        )}
+                      >
+                        {active && (
+                          <m.span
+                            layoutId="me-color-scheme-pill"
+                            data-me-slider="color-scheme"
+                            transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+                            className="pointer-events-none absolute inset-0 rounded-[13px] border border-hairline-strong bg-surface shadow-[var(--shadow-segment)]"
+                          />
+                        )}
+                        <span
+                          data-press-inner="true"
+                          className={cn(
+                            'relative z-10 inline-flex items-center justify-center gap-1.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+                            !reduce && 'group-active/opt:scale-[0.94] motion-reduce:group-active/opt:scale-100',
+                          )}
+                        >
+                          {active ? (
+                            <CheckIcon
+                              size={14}
+                              strokeWidth={2.6}
+                              active={active}
+                              playOnMount={schemeSeq > 0}
+                              triggerKey={schemeSeq > 0 ? schemeSeq : undefined}
+                              className="shrink-0 text-brand-text"
+                            />
+                          ) : (
+                            <Icon size={14} className="shrink-0" />
+                          )}
+                          <span className="whitespace-nowrap">{t(opt.labelKey)}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
             </div>
 
-            {/* Accent Theme */}
+            {/* Accent Theme — Independent LayoutGroup + 280ms layoutId spring slider */}
             <div className="space-y-2.5 border-t border-hairline-soft pt-5">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[15px] font-semibold text-ink">
@@ -335,88 +371,138 @@ export default function MePage() {
                   {t('me.themeHint')}
                 </span>
               </div>
-              <div
-                role="radiogroup"
-                aria-label={t('me.theme')}
-                className="grid grid-cols-3 gap-2"
-              >
-                {ACCENT_OPTIONS.map((opt) => {
-                  const active = accent === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setAccent(opt.value)}
-                      className={cn(
-                        'flex min-h-[48px] cursor-pointer select-none items-center justify-center gap-2 rounded-[14px] border px-3 text-[13px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
-                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                        active
-                          ? 'border-hairline-strong bg-surface font-semibold text-ink shadow-[var(--shadow-segment)]'
-                          : 'border-transparent bg-surface-muted/85 font-medium text-ink-muted hover:text-ink',
-                      )}
-                    >
-                      <span
-                        className="flex size-5 shrink-0 items-center justify-center rounded-full"
-                        style={{ backgroundColor: opt.swatchVar }}
+              <LayoutGroup id="me-accent">
+                <div
+                  role="radiogroup"
+                  aria-label={t('me.theme')}
+                  className="grid grid-cols-3 gap-2 rounded-[16px] bg-surface-muted/85 p-1"
+                >
+                  {ACCENT_OPTIONS.map((opt) => {
+                    const active = accent === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        data-me-accent={opt.value}
+                        aria-checked={active}
+                        onClick={() => {
+                          if (accent !== opt.value) setAccentSeq((s) => s + 1);
+                          setAccent(opt.value);
+                        }}
+                        className={cn(
+                          'group/acc relative flex min-h-[44px] cursor-pointer select-none items-center justify-center rounded-[13px] px-2.5 text-[13px] transition-colors duration-150',
+                          'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                          active
+                            ? 'font-semibold text-ink'
+                            : 'font-medium text-ink-muted hover:text-ink',
+                        )}
                       >
                         {active && (
-                          <CheckIcon
-                            size={12}
-                            strokeWidth={2.7}
-                            className="text-white"
+                          <m.span
+                            layoutId="me-accent-pill"
+                            data-me-slider="accent"
+                            transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+                            className="pointer-events-none absolute inset-0 rounded-[13px] border border-hairline-strong bg-surface shadow-[var(--shadow-segment)]"
                           />
                         )}
-                      </span>
-                      <span className="truncate">{t(opt.labelKey)}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span
+                          data-press-inner="true"
+                          className={cn(
+                            'relative z-10 inline-flex min-w-0 items-center justify-center gap-2 transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+                            !reduce && 'group-active/acc:scale-[0.94] motion-reduce:group-active/acc:scale-100',
+                          )}
+                        >
+                          <span
+                            className="flex size-5 shrink-0 items-center justify-center rounded-full"
+                            style={{ backgroundColor: opt.swatchVar }}
+                          >
+                            {active && (
+                              <CheckIcon
+                                size={12}
+                                strokeWidth={2.7}
+                                active={active}
+                                playOnMount={accentSeq > 0}
+                                triggerKey={accentSeq > 0 ? accentSeq : undefined}
+                                className="text-white"
+                              />
+                            )}
+                          </span>
+                          <span className="truncate">{t(opt.labelKey)}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
             </div>
 
-            {/* Language */}
+            {/* Language — Independent LayoutGroup + 280ms layoutId spring slider */}
             <div className="space-y-2.5 border-t border-hairline-soft pt-5">
               <div className="text-[15px] font-semibold text-ink">
                 {t('me.language')}
               </div>
-              <div
-                role="radiogroup"
-                aria-label={t('me.language')}
-                className="grid grid-cols-2 gap-2"
-              >
-                {LOCALE_OPTIONS.map((opt) => {
-                  const active = locale === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setLocale(opt.value)}
-                      className={cn(
-                        'flex min-h-[48px] cursor-pointer select-none items-center justify-between gap-2 rounded-[14px] border px-4 text-[14px] transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
-                        'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                        active
-                          ? 'border-hairline-strong bg-surface font-semibold text-ink shadow-[var(--shadow-segment)]'
-                          : 'border-transparent bg-surface-muted/85 font-medium text-ink-muted hover:text-ink',
-                      )}
-                    >
-                      <span>{opt.label}</span>
-                      {active ? (
-                        <CheckIcon
-                          size={15}
-                          strokeWidth={2.6}
-                          className="shrink-0 text-brand-text"
-                        />
-                      ) : (
-                        <span className="size-[15px] shrink-0" aria-hidden="true" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              <LayoutGroup id="me-locale">
+                <div
+                  role="radiogroup"
+                  aria-label={t('me.language')}
+                  className="grid grid-cols-2 gap-2 rounded-[16px] bg-surface-muted/85 p-1"
+                >
+                  {LOCALE_OPTIONS.map((opt) => {
+                    const active = locale === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        data-me-locale={opt.value}
+                        aria-checked={active}
+                        onClick={() => {
+                          if (locale !== opt.value) setLocaleSeq((s) => s + 1);
+                          setLocale(opt.value);
+                        }}
+                        className={cn(
+                          'group/loc relative flex min-h-[44px] cursor-pointer select-none items-center justify-between rounded-[13px] px-3.5 text-[14px] transition-colors duration-150',
+                          'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                          active
+                            ? 'font-semibold text-ink'
+                            : 'font-medium text-ink-muted hover:text-ink',
+                        )}
+                      >
+                        {active && (
+                          <m.span
+                            layoutId="me-locale-pill"
+                            data-me-slider="locale"
+                            transition={reduce ? { duration: 0 } : SPRINGS.snappy}
+                            className="pointer-events-none absolute inset-0 rounded-[13px] border border-hairline-strong bg-surface shadow-[var(--shadow-segment)]"
+                          />
+                        )}
+                        <span
+                          data-press-inner="true"
+                          className={cn(
+                            'relative z-10 flex w-full items-center justify-between gap-2 transition-[transform,scale] duration-100 ease-[var(--ease-out)]',
+                            !reduce && 'group-active/loc:scale-[0.96] motion-reduce:group-active/loc:scale-100',
+                          )}
+                        >
+                          <span>{opt.label}</span>
+                          {active ? (
+                            <CheckIcon
+                              size={15}
+                              strokeWidth={2.6}
+                              active={active}
+                              playOnMount={localeSeq > 0}
+                              triggerKey={localeSeq > 0 ? localeSeq : undefined}
+                              className="shrink-0 text-brand-text"
+                            />
+                          ) : (
+                            <span className="size-[15px] shrink-0" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
             </div>
           </section>
 
@@ -434,8 +520,8 @@ export default function MePage() {
             <button
               type="button"
               onClick={openChangePin}
-              {...pinRowHover.triggerProps}
-              className="flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors duration-150 hover:text-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+              {...pinRowHover.activationProps}
+              className="group/pin flex min-h-[58px] w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors duration-150 hover:text-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             >
               <div className="flex min-w-0 items-center gap-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-muted text-ink-secondary">
@@ -445,7 +531,7 @@ export default function MePage() {
                   {t('me.changePassword')}
                 </span>
               </div>
-              <ChevronRightIcon size={17} className="shrink-0 text-ink-subtle" />
+              <ChevronRightIcon size={17} className="shrink-0 text-ink-subtle transition-transform duration-150 group-hover/pin:translate-x-[2px] motion-reduce:group-hover/pin:translate-x-0" />
             </button>
 
             {user.isAdmin && (
@@ -453,8 +539,8 @@ export default function MePage() {
                 type="button"
                 data-me-admin-entry="true"
                 onClick={() => navigate('/admin')}
-                {...adminRowHover.triggerProps}
-                className="flex min-h-[62px] w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors duration-150 hover:text-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+                {...adminRowHover.activationProps}
+                className="group/adm flex min-h-[62px] w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors duration-150 hover:text-ink active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-wash text-brand-text">
@@ -471,7 +557,7 @@ export default function MePage() {
                     </div>
                   </div>
                 </div>
-                <ChevronRightIcon size={17} className="shrink-0 text-ink-subtle" />
+                <ChevronRightIcon size={17} className="shrink-0 text-ink-subtle transition-transform duration-150 group-hover/adm:translate-x-[2px] motion-reduce:group-hover/adm:translate-x-0" />
               </button>
             )}
           </div>
@@ -482,11 +568,16 @@ export default function MePage() {
               type="button"
               disabled={loggingOut}
               onClick={() => void handleLogout()}
-              {...logoutRowHover.triggerProps}
-              className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-danger-bg/65 px-5 text-[15px] font-semibold text-danger transition-colors duration-150 hover:bg-danger-bg active:scale-[0.98] disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+              {...logoutRowHover.activationProps}
+              className="group/out flex min-h-[48px] w-full cursor-pointer items-center justify-center rounded-full bg-danger-bg/65 px-5 text-[15px] font-semibold text-danger transition-colors duration-150 hover:bg-danger-bg disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
             >
-              <LogOutIcon ref={logoutRowHover.ref} size={17} />
-              <span>{t('me.logout')}</span>
+              <span
+                data-press-inner="true"
+                className="inline-flex items-center gap-2 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/out:scale-[0.96] motion-reduce:group-active/out:scale-100"
+              >
+                <LogOutIcon ref={logoutRowHover.ref} size={17} />
+                <span>{t('me.logout')}</span>
+              </span>
             </button>
           </div>
         </section>
@@ -543,26 +634,44 @@ export default function MePage() {
         }
       >
         <div className="py-2">
-          {pinStep === 'old' ? (
-            <PinPad
-              value={oldPin}
-              onChange={setOldPin}
-              onComplete={handleOldPinComplete}
-              error={pinErr}
-              shakeKey={pinShakeKey}
-              label={t('changepw.old')}
-            />
-          ) : (
-            <PinPad
-              value={newPin}
-              onChange={setNewPin}
-              onComplete={(p) => void handleNewPinComplete(p)}
-              disabled={pinSubmitting}
-              error={pinErr}
-              shakeKey={pinShakeKey}
-              label={pinSubmitting ? t('common.submitting') : t('changepw.new')}
-            />
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {pinStep === 'old' ? (
+              <m.div
+                key="pin-old"
+                initial={reduce ? false : { opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, x: -8 }}
+                transition={reduce ? { duration: 0.08 } : { duration: 0.15, ease: EASINGS.out }}
+              >
+                <PinPad
+                  value={oldPin}
+                  onChange={setOldPin}
+                  onComplete={handleOldPinComplete}
+                  error={pinErr}
+                  shakeKey={pinShakeKey}
+                  label={t('changepw.old')}
+                />
+              </m.div>
+            ) : (
+              <m.div
+                key="pin-new"
+                initial={reduce ? false : { opacity: 0, x: 8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, x: 8 }}
+                transition={reduce ? { duration: 0.08 } : { duration: 0.15, ease: EASINGS.out }}
+              >
+                <PinPad
+                  value={newPin}
+                  onChange={setNewPin}
+                  onComplete={(p) => void handleNewPinComplete(p)}
+                  disabled={pinSubmitting}
+                  error={pinErr}
+                  shakeKey={pinShakeKey}
+                  label={pinSubmitting ? t('common.submitting') : t('changepw.new')}
+                />
+              </m.div>
+            )}
+          </AnimatePresence>
         </div>
       </DialogSheet>
     </div>

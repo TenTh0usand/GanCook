@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
-import { m, useReducedMotion } from 'motion/react';
+import { m } from 'motion/react';
 import { ChevronLeftIcon } from '@/components/icons';
 import { cn } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 
 export interface PinPadProps {
   value: string;
@@ -34,7 +34,7 @@ export function PinPad({
   label,
   className,
 }: PinPadProps) {
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
   const completedRef = useRef(false);
 
   useEffect(() => {

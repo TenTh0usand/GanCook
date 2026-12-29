@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, m } from 'motion/react';
 import {
   CalendarIcon,
   CheckIcon,
@@ -49,7 +49,7 @@ import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { compressImage } from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { MEAL_TYPE_MAP, MEAL_TYPES } from '@/lib/roles';
 import type {
   AdminOverviewData,
@@ -142,7 +142,7 @@ function useIsDesktop(): boolean {
 
 export default function AdminPage() {
   const navigate = useNavigate();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useLiveReducedMotion();
   const isDesktop = useIsDesktop();
   const { user, today, timezone, refreshBootstrap } = useApp();
   const { locale, t } = useI18n();
@@ -1001,27 +1001,27 @@ export default function AdminPage() {
   const tabItems: ReadonlyArray<{
     value: AdminTab;
     label: string;
-    icon: React.ReactNode;
+    renderIcon: (active: boolean) => React.ReactNode;
   }> = [
     {
       value: 'family',
       label: locale === 'zh' ? '家庭与成员' : 'Family',
-      icon: <ShieldIcon size={15} />,
+      renderIcon: (active) => <ShieldIcon size={15} active={active} />,
     },
     {
       value: 'menu',
       label: locale === 'zh' ? '菜谱与海报' : 'Menu & Posters',
-      icon: <UtensilsIcon size={15} />,
+      renderIcon: (active) => <UtensilsIcon size={15} active={active} />,
     },
     {
       value: 'schedules',
       label: locale === 'zh' ? '定时饭局' : 'Schedules',
-      icon: <CalendarIcon size={15} />,
+      renderIcon: (active) => <CalendarIcon size={15} active={active} />,
     },
     {
       value: 'storage',
       label: locale === 'zh' ? '存储与数据' : 'Storage & Data',
-      icon: <SettingsIcon size={15} />,
+      renderIcon: (active) => <SettingsIcon size={15} active={active} />,
     },
   ];
 
@@ -1346,79 +1346,108 @@ export default function AdminPage() {
         backTo="/me"
       />
 
-      {/* V2 Tab Navigation: Pills on Mobile (< lg), Hairline Underline on Desktop (lg+) */}
+      {/* V2 Tab Navigation: Independent LayoutGroup Pills on Mobile (< lg), Isolated Underline on Desktop (lg+) */}
       <nav aria-label={t('admin.title')}>
         {!isDesktop ? (
-          <div
-            role="tablist"
-            className="gc-scroll-x gc-scroll-x-fade flex items-center gap-2 pb-1"
-          >
-            {tabItems.map((item) => {
-              const active = tab === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  data-admin-tab={item.value}
-                  aria-selected={active}
-                  onClick={() => setTab(item.value)}
-                  className={cn(
-                    'inline-flex min-h-[44px] shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 rounded-full px-4 text-[13px] whitespace-nowrap transition-colors duration-150',
-                    'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
-                    active
-                      ? 'bg-action font-semibold text-action-fg'
-                      : 'bg-surface-muted font-medium text-ink-secondary hover:text-ink',
-                  )}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <LayoutGroup id="admin-mobile-tabs">
+            <div
+              role="tablist"
+              className="gc-scroll-x gc-scroll-x-fade flex items-center gap-2 pb-1"
+            >
+              {tabItems.map((item) => {
+                const active = tab === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    data-admin-tab={item.value}
+                    aria-selected={active}
+                    onClick={() => setTab(item.value)}
+                    className={cn(
+                      'group/atab relative inline-flex min-h-[44px] shrink-0 cursor-pointer select-none items-center justify-center rounded-full px-4 text-[13px] whitespace-nowrap transition-colors duration-150',
+                      'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)]',
+                      active
+                        ? 'font-semibold text-action-fg'
+                        : 'bg-surface-muted font-medium text-ink-secondary hover:text-ink',
+                    )}
+                  >
+                    {active && (
+                      <m.span
+                        layoutId="admin-mobile-tab-pill"
+                        data-admin-mobile-pill="true"
+                        transition={reduceMotion ? { duration: 0 } : SPRINGS.snappy}
+                        className="pointer-events-none absolute inset-0 rounded-full bg-action"
+                      />
+                    )}
+                    <span
+                      data-press-inner="true"
+                      className="relative z-10 inline-flex items-center gap-1.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/atab:scale-[0.94] motion-reduce:group-active/atab:scale-100"
+                    >
+                      {item.renderIcon(active)}
+                      <span>{item.label}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
         ) : (
-          <div
-            role="tablist"
-            className="flex items-center gap-7 border-b border-hairline"
-          >
-            {tabItems.map((item) => {
-              const active = tab === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  data-admin-tab={item.value}
-                  aria-selected={active}
-                  onClick={() => setTab(item.value)}
-                  className={cn(
-                    'relative inline-flex min-h-[46px] cursor-pointer select-none items-center gap-2 px-1 text-[15px] whitespace-nowrap transition-colors duration-150',
-                    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
-                    active
-                      ? 'font-semibold text-ink'
-                      : 'font-medium text-ink-muted hover:text-ink',
-                  )}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                  {active && (
-                    <m.span
-                      layoutId="admin-tab-underline"
-                      transition={reduceMotion ? { duration: 0 } : SPRINGS.gentle}
-                      className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-brand-indicator"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <LayoutGroup id="admin-desktop-tabs">
+            <div
+              role="tablist"
+              className="flex items-center gap-7 border-b border-hairline"
+            >
+              {tabItems.map((item) => {
+                const active = tab === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    data-admin-tab={item.value}
+                    aria-selected={active}
+                    onClick={() => setTab(item.value)}
+                    className={cn(
+                      'group/adtab relative inline-flex min-h-[46px] cursor-pointer select-none items-center px-1 text-[15px] whitespace-nowrap transition-colors duration-150',
+                      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+                      active
+                        ? 'font-semibold text-ink'
+                        : 'font-medium text-ink-muted hover:text-ink',
+                    )}
+                  >
+                    <span
+                      data-press-inner="true"
+                      className="inline-flex items-center gap-2 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/adtab:scale-[0.96] motion-reduce:group-active/adtab:scale-100"
+                    >
+                      {item.renderIcon(active)}
+                      <span>{item.label}</span>
+                    </span>
+                    {active && (
+                      <m.span
+                        layoutId="admin-tab-underline"
+                        data-admin-desktop-underline="true"
+                        transition={reduceMotion ? { duration: 0 } : SPRINGS.snappy}
+                        className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-brand-indicator"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
         )}
       </nav>
 
       {/* ===================================================================
           TAB 1: FAMILY SETTINGS & MEMBERS (Split-pane on Desktop, Stack on Mobile)
          =================================================================== */}
+      <m.div
+        key={`admin-tab-stage-${tab}`}
+        initial={reduceMotion ? false : { opacity: 0.85, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={reduceMotion ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+      >
       {tab === 'family' && (
         <div
           data-admin-desktop-split="family"
@@ -1954,6 +1983,12 @@ export default function AdminPage() {
             data-admin-desktop-editor="menu"
             className="hidden lg:sticky lg:top-6 lg:block"
           >
+            <m.div
+              key={`menu-ed-${menuEditorKind ?? 'empty'}-${editingCat?.id ?? editingFeat?.id ?? 'new'}`}
+              initial={reduceMotion ? false : { opacity: 0.85, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+            >
             {menuEditorKind === 'category' ? (
               <div className="space-y-5 rounded-[20px] border border-hairline bg-surface p-6">
                 <div className="flex items-start justify-between gap-2">
@@ -2106,6 +2141,7 @@ export default function AdminPage() {
                 </div>
               </div>
             )}
+            </m.div>
           </aside>
         </div>
       )}
@@ -2135,7 +2171,12 @@ export default function AdminPage() {
                   size="md"
                   className="px-4 text-[13.5px]"
                   loading={runningSchedules}
-                  leadingIcon={<RefreshCwIcon size={14} />}
+                  leadingIcon={
+                    <RefreshCwIcon
+                      size={14}
+                      className={cn(runningSchedules && 'animate-spin motion-reduce:animate-none')}
+                    />
+                  }
                   onClick={() => void handleRunSchedulesNow()}
                 >
                   {t('admin.runNow')}
@@ -2255,6 +2296,12 @@ export default function AdminPage() {
             data-admin-desktop-editor="schedules"
             className="hidden lg:sticky lg:top-6 lg:block"
           >
+            <m.div
+              key={`sched-ed-${schedEditorOpen ? (editingSched?.id ?? 'new') : 'empty'}`}
+              initial={reduceMotion ? false : { opacity: 0.85, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+            >
             {schedEditorOpen ? (
               <div className="space-y-5 rounded-[20px] border border-hairline bg-surface p-6">
                 <div className="flex items-start justify-between gap-2">
@@ -2335,6 +2382,7 @@ export default function AdminPage() {
                 </Button>
               </div>
             )}
+            </m.div>
           </aside>
         </div>
       )}
@@ -2637,7 +2685,12 @@ export default function AdminPage() {
                     variant="secondary"
                     size="md"
                     loading={testingStorage}
-                    leadingIcon={<RefreshCwIcon size={14} />}
+                    leadingIcon={
+                      <RefreshCwIcon
+                        size={14}
+                        className={cn(testingStorage && 'animate-spin motion-reduce:animate-none')}
+                      />
+                    }
                     onClick={() => void handleTestStorage()}
                   >
                     {locale === 'zh'
@@ -3033,6 +3086,7 @@ export default function AdminPage() {
           </div>
         </div>
       )}
+      </m.div>
 
       {/* ===================================================================
           MOBILE DRAWERS & DESTRUCTIVE CONFIRMATION SHEETS

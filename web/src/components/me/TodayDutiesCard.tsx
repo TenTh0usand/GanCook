@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   CheckIcon,
   ChefHatIcon,
@@ -8,6 +9,7 @@ import {
 import { Segmented, Skeleton } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import { DUTY_KINDS, MEAL_TYPES, ROLE_KINDS, ROLE_META } from '@/lib/roles';
 import type { DutiesData, DutyKind, MealType } from '@/lib/types';
 
@@ -31,6 +33,7 @@ export function TodayDutiesCard({
   onToggle,
 }: TodayDutiesCardProps) {
   const { locale, t } = useI18n();
+  const reduce = useLiveReducedMotion();
   const [dayTab, setDayTab] = useState<'today' | 'yesterday'>('today');
 
   const activeDate =
@@ -97,7 +100,13 @@ export function TodayDutiesCard({
           ))}
         </div>
       ) : (
-        <div className="divide-y divide-hairline-soft">
+        <m.div
+          key={`duties-list-${dayTab}`}
+          initial={reduce ? false : { opacity: 0.85, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+          className="divide-y divide-hairline-soft"
+        >
           {MEAL_TYPES.map((mt) => {
             const state = slotsMap?.[mt.key] ?? {
               prep: false,
@@ -136,20 +145,43 @@ export function TodayDutiesCard({
                         className="group/duty inline-flex min-h-[44px] min-w-[54px] sm:min-w-[66px] cursor-pointer select-none items-center justify-center py-1 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--border-focus)] disabled:opacity-50"
                       >
                         <span
+                          data-press-inner="true"
                           className={cn(
                             'inline-flex h-[34px] w-full items-center justify-center gap-1 rounded-full border px-2 sm:px-2.5 text-[12px] font-semibold',
-                            'transition-[transform,background-color,border-color,color] duration-150 ease-[var(--ease-out)]',
-                            'group-active/duty:scale-[0.94]',
+                            'transition-[transform,scale,background-color,border-color,color] duration-150 ease-[var(--ease-out)]',
+                            'group-active/duty:scale-[0.94] motion-reduce:group-active/duty:scale-100',
                             active
                               ? cn(meta.bgClass, meta.borderClass, meta.fgClass)
                               : 'border-hairline bg-surface text-ink-muted group-hover/duty:border-hairline-strong group-hover/duty:text-ink-secondary',
                           )}
                         >
-                          {active ? (
-                            <CheckIcon size={12} strokeWidth={2.5} />
-                          ) : (
-                            DUTY_ICONS[kind]
-                          )}
+                          <span className="inline-flex size-3.5 items-center justify-center">
+                            <AnimatePresence mode="popLayout" initial={false}>
+                              {active ? (
+                                <m.span
+                                  key="chk"
+                                  initial={reduce ? false : { opacity: 0, scale: 0.65 }}
+                                  animate={{ opacity: 1, scale: 1 }}
+                                  exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.65 }}
+                                  transition={reduce ? { duration: 0.08 } : { duration: 0.16, ease: EASINGS.out }}
+                                  className="inline-flex items-center justify-center"
+                                >
+                                  <CheckIcon size={12} strokeWidth={2.5} active={active} />
+                                </m.span>
+                              ) : (
+                                <m.span
+                                  key="ico"
+                                  initial={reduce ? false : { opacity: 0, scale: 0.7 }}
+                                  animate={{ opacity: 1, scale: 1 }}
+                                  exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.7 }}
+                                  transition={reduce ? { duration: 0.08 } : { duration: 0.14, ease: EASINGS.out }}
+                                  className="inline-flex items-center justify-center"
+                                >
+                                  {DUTY_ICONS[kind]}
+                                </m.span>
+                              )}
+                            </AnimatePresence>
+                          </span>
                           <span>{pillLabel}</span>
                         </span>
                       </button>
@@ -159,7 +191,7 @@ export function TodayDutiesCard({
               </div>
             );
           })}
-        </div>
+        </m.div>
       )}
 
       {/* Quiet Neutral 4-Role Count Summary Row */}

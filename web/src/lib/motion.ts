@@ -1,26 +1,69 @@
+import { useSyncExternalStore } from 'react';
 import type { AccentTheme, ColorSchemePref } from './types';
 
+/**
+ * GanCook V2 Motion Ownership & Timing Contract:
+ * - Shared layout indicators (tabs, dock pill, sidebar pill): Motion (`layoutId` / `LayoutGroup`)
+ * - Bottom sheets & centered modals: Native `<dialog>` + CSS (`tokens.css`)
+ * - Dish-to-cart photo flight: Web Animations API (detached `aria-hidden` clone)
+ * - Touch drag-follow: Existing pointer/rAF handler in `DialogSheet`
+ * Rule: Any element's `transform` has at most ONE active writer at any time.
+ */
 export const SPRINGS = {
-  /** Tactile micro-swaps: copy->check icon morph, chip selection, switch thumb */
+  /** Tactile micro-swaps: copy->check icon morph, chip selection, switch thumb (280ms, no overshoot) */
   snappy: { type: 'spring', duration: 0.28, bounce: 0 } as const,
-  /** Shared layout indicators: bottom dock pill, segmented tabs, card height */
+  /** Shared layout indicators: bottom dock pill, sidebar pill, segmented tabs (380ms, no overshoot) */
   gentle: { type: 'spring', duration: 0.38, bounce: 0 } as const,
-  /** Heavyweight physical surfaces: mobile bottom sheet, side drawer, drag settle */
+  /** Heavyweight physical surfaces: mobile bottom sheet, side drawer settle (420ms, no overshoot) */
   drawer: { type: 'spring', duration: 0.42, bounce: 0 } as const,
-  /** Celebratory ONLY (infrequent!): Home<->Outing flip, crown pop, star snap */
+  /** Celebratory ONLY (infrequent one-shot success!): Home<->Outing flip, crown pop */
   bouncy: { type: 'spring', duration: 0.46, bounce: 0.24 } as const,
+  /** Optional physics spring for interruptible gesture rebound (never mix with duration/bounce) */
+  gesture: { type: 'spring', stiffness: 520, damping: 40, mass: 1 } as const,
 } as const;
 
 export const DURATIONS = {
+  press: 0.1,
   instant: 0.1,
   fast: 0.15,
+  tabEnter: 0.18,
+  swap: 0.19,
+  backEnter: 0.2,
+  sheetThumb: 0.22,
   base: 0.25,
   slow: 0.36,
+  sheetClose: 0.32,
+  sheetOpen: 0.42,
+  fly: 0.54,
+} as const;
+
+export const DURATION_MS = {
+  press: 100,
+  fast: 150,
+  tabEnter: 180,
+  swap: 190,
+  backEnter: 200,
+  sheetThumb: 220,
+  base: 250,
+  dialogOpen: 280,
+  dialogClose: 180,
+  sheetClose: 320,
+  slow: 360,
+  sheetOpen: 420,
+  fly: 540,
 } as const;
 
 export const EASINGS = {
   out: [0.2, 0, 0, 1] as const,
   sheet: [0.22, 1, 0.36, 1] as const,
+  exit: [0.4, 0, 1, 1] as const,
+} as const;
+
+export const CSS_EASINGS = {
+  out: 'cubic-bezier(0.2, 0, 0, 1)',
+  sheet: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  exit: 'cubic-bezier(0.4, 0, 1, 1)',
+  fly: 'cubic-bezier(0.24, 0.04, 0.18, 1)',
 } as const;
 
 const COLOR_SCHEME_KEY = 'gancook-color-scheme';
@@ -131,8 +174,43 @@ export function applyAccentTheme(next: AccentTheme): void {
 }
 
 export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * Live subscription to `prefers-reduced-motion: reduce` changes so React, Motion,
+ * WAAPI, rAF, and imperative icon controllers share ONE single real-time preference source.
+ */
+export function subscribeReducedMotion(
+  listener: (reduced: boolean) => void,
+): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => {};
+  }
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onChange = (e: MediaQueryListEvent) => listener(e.matches);
+  mq.addEventListener('change', onChange);
+  return () => mq.removeEventListener('change', onChange);
+}
+
+function subscribeReducedStore(onStoreChange: () => void): () => void {
+  return subscribeReducedMotion(() => onStoreChange());
+}
+
+/**
+ * Live React hook backed by `useSyncExternalStore` + `subscribeReducedMotion()`.
+ * Unlike `motion/react`'s mount-snapshot `useReducedMotion()`, this updates immediately
+ * on bidirectional runtime media preference flips (`normal <-> reduce`) without reloading.
+ */
+export function useLiveReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedStore,
+    prefersReducedMotion,
+    () => false,
+  );
 }
 
 /**

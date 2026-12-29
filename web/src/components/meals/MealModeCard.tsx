@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AnimatePresence, m, useReducedMotion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ChevronRightIcon,
   CoinsIcon,
@@ -12,8 +12,7 @@ import { Button, DialogSheet, useToast } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { cn } from '@/lib/format';
-import { fireMoneyBurst } from '@/lib/money-burst';
-import { SPRINGS } from '@/lib/motion';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import type { MealDetail, MealKind } from '@/lib/types';
 
 export interface MealModeCardProps {
@@ -37,7 +36,7 @@ export function MealModeCard({
 }: MealModeCardProps) {
   const { locale, t } = useI18n();
   const toast = useToast();
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
 
   const iconBtnRef = useRef<HTMLButtonElement>(null);
   const iconHandleRef = useRef<AnimatedIconHandle>(null);
@@ -68,17 +67,12 @@ export function MealModeCard({
       window.clearTimeout(switchTimerRef.current);
     }
 
-    // Wait 180ms after dialog begins closing so the backdrop clears before particles erupt
+    // Wait 120ms after dialog begins closing so the backdrop clears before icon flip
     switchTimerRef.current = window.setTimeout(async () => {
       switchTimerRef.current = null;
       onKindChanged(nextKind);
       setFlipSeq((s) => s + 1);
-      window.setTimeout(() => iconHandleRef.current?.startAnimation(), 60);
-      fireMoneyBurst(
-        iconBtnRef.current,
-        nextKind === 'out' ? 'spend' : 'save',
-        t('mode.saved'),
-      );
+      window.setTimeout(() => iconHandleRef.current?.startAnimation(), 95);
 
       try {
         await api.meals.setKind(meal.id, nextKind);
@@ -90,7 +84,7 @@ export function MealModeCard({
       } finally {
         setSwitching(false);
       }
-    }, 180);
+    }, 120);
   };
 
   // Home 3-state heading & concise subtitle (never shows "点你想吃的 / 点菜已结束" on cooking/done)
@@ -133,15 +127,26 @@ export function MealModeCard({
       ? t('detail.outSub')
       : null;
 
+  // Combined two-half flip totals ~190ms (95ms exit + 95ms enter), icon-only
   const flipInitial = reduce
     ? { opacity: 0 }
-    : { opacity: 0, rotateY: -90, scale: 0.75 };
+    : { opacity: 0, rotateY: -90, scale: 0.82 };
   const flipAnimate = reduce
-    ? { opacity: 1 }
-    : { opacity: 1, rotateY: 0, scale: 1 };
+    ? { opacity: 1, transition: { duration: 0.08 } }
+    : {
+        opacity: 1,
+        rotateY: 0,
+        scale: 1,
+        transition: { duration: 0.095, ease: EASINGS.out },
+      };
   const flipExit = reduce
-    ? { opacity: 0 }
-    : { opacity: 0, rotateY: 90, scale: 0.75 };
+    ? { opacity: 0, transition: { duration: 0.08 } }
+    : {
+        opacity: 0,
+        rotateY: 90,
+        scale: 0.82,
+        transition: { duration: 0.095, ease: EASINGS.exit },
+      };
 
   return (
     <>
@@ -154,7 +159,7 @@ export function MealModeCard({
       >
         <div className="relative z-10 space-y-3.5">
           <div className="flex items-start gap-3">
-            {/* Clickable 44x44 3D flip mode icon chip */}
+            {/* Clickable 44x44 flip mode icon chip (only icon flips; outer 44x44 hitbox never shrinks) */}
             <button
               ref={iconBtnRef}
               type="button"
@@ -164,35 +169,46 @@ export function MealModeCard({
               title={isOut ? t('mode.toHome') : t('mode.toOut')}
               style={{ perspective: '240px' }}
               className={cn(
-                'relative flex size-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-[14px] bg-canvas',
-                'transition-[transform,color] duration-150 ease-[var(--ease-out)]',
-                'not-disabled:active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
+                'group/mode relative flex size-11 shrink-0 cursor-pointer select-none items-center justify-center rounded-[14px] bg-canvas',
+                'transition-colors duration-150 ease-[var(--ease-out)]',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
                 'disabled:opacity-60',
                 isOut ? 'text-role-out' : 'text-brand-text',
               )}
             >
-              <AnimatePresence mode="wait" initial={false}>
-                <m.span
-                  key={`${meal.kind}-${flipSeq}`}
-                  initial={flipInitial}
-                  animate={flipAnimate}
-                  exit={flipExit}
-                  transition={SPRINGS.bouncy}
-                  className="flex items-center justify-center"
-                >
-                  {isOut ? (
-                    <StoreIcon ref={iconHandleRef} size={22} strokeWidth={2} />
-                  ) : (
-                    <UtensilsIcon ref={iconHandleRef} size={22} strokeWidth={2} />
-                  )}
-                </m.span>
-              </AnimatePresence>
+              <span
+                data-press-inner="true"
+                className="flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/mode:scale-[0.94] motion-reduce:group-active/mode:scale-100"
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  <m.span
+                    key={`${meal.kind}-${flipSeq}`}
+                    data-mode-flip-icon={meal.kind}
+                    initial={flipInitial}
+                    animate={flipAnimate}
+                    exit={flipExit}
+                    className="flex items-center justify-center"
+                  >
+                    {isOut ? (
+                      <StoreIcon ref={iconHandleRef} size={22} strokeWidth={2} />
+                    ) : (
+                      <UtensilsIcon ref={iconHandleRef} size={22} strokeWidth={2} />
+                    )}
+                  </m.span>
+                </AnimatePresence>
+              </span>
             </button>
 
             {/* Title, Place/Order Summary & >=44x44 Mode Switch Trigger */}
             <div className="min-w-0 flex-1">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1 pt-0.5">
+                <m.div
+                  key={`mode-copy-${meal.kind}`}
+                  initial={reduce ? false : { opacity: 0.72, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={reduce ? { duration: 0.08 } : { duration: 0.2, ease: EASINGS.out }}
+                  className="min-w-0 flex-1 pt-0.5"
+                >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h2 className="line-clamp-2 break-words text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-ink">
                       {isOut
@@ -217,7 +233,7 @@ export function MealModeCard({
                       {isOut ? outSubtitle : homeSubtitle}
                     </p>
                   )}
-                </div>
+                </m.div>
 
                 <button
                   type="button"
@@ -236,6 +252,12 @@ export function MealModeCard({
           </div>
 
           {/* Dedicated Single Primary Action Bar (Home Ordering OR Outing Edit Entry) */}
+          <m.div
+            key={`mode-cta-${meal.kind}`}
+            initial={reduce ? false : { opacity: 0.72, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={reduce ? { duration: 0.08 } : { duration: 0.2, ease: EASINGS.out }}
+          >
           {isOut ? (
             <Button
               variant={meal.status === 'done' && hasOutingDetails ? 'secondary' : 'outing'}
@@ -255,15 +277,25 @@ export function MealModeCard({
             <Link
               to={`/meals/${meal.id}/order`}
               className={cn(
-                'flex min-h-[46px] w-full select-none items-center justify-center gap-1.5 rounded-full bg-action px-5 text-[15px] font-semibold text-action-fg',
-                'transition-[transform,background-color] duration-150 ease-[var(--ease-out)] hover:bg-action-hover active:scale-[0.98]',
+                'group/go flex min-h-[46px] w-full select-none items-center justify-center gap-1.5 rounded-full bg-action px-5 text-[15px] font-semibold text-action-fg',
+                'transition-colors duration-150 ease-[var(--ease-out)] hover:bg-action-hover',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
               )}
             >
-              <span>{myOrderCount > 0 ? t('order.edit') : t('order.go')}</span>
-              <ChevronRightIcon size={16} strokeWidth={2.2} />
+              <span
+                data-press-inner="true"
+                className="inline-flex items-center gap-1.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/go:scale-[0.96] motion-reduce:group-active/go:scale-100"
+              >
+                <span>{myOrderCount > 0 ? t('order.edit') : t('order.go')}</span>
+                <ChevronRightIcon
+                  size={16}
+                  strokeWidth={2.2}
+                  className="transition-transform duration-150 ease-[var(--ease-out)] group-hover/go:translate-x-[2px] motion-reduce:group-hover/go:translate-x-0"
+                />
+              </span>
             </Link>
           ) : null}
+          </m.div>
         </div>
       </section>
 

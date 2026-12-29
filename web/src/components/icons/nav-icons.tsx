@@ -4,6 +4,7 @@ import {
   buildSvgBaseProps,
   duotoneFillProps,
   ICON_EASE,
+  normalizeIconDuration,
   useIconTrigger,
   viewBoxOrigin,
   type AnimatedIconHandle,
@@ -11,22 +12,22 @@ import {
 } from "./types";
 
 /* -------------------------------------------------------------------------- */
-/*  HouseIcon — roof lifts -1.5px while door pops upward (450ms)              */
+/*  HouseIcon — roof lifts -2px while door pops upward (420ms)                */
 /* -------------------------------------------------------------------------- */
 const houseShellVariants: Variants = {
   normal: { y: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    y: [0, -1.5, 0],
-    transition: { duration: 0.45 * d, ease: ICON_EASE },
+    y: [0, -2, 0],
+    transition: { duration: 0.42 * d, ease: ICON_EASE },
   }),
 };
 
 const houseDoorVariants: Variants = {
   normal: { y: 0, scaleY: 1, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    y: [0, -1.5, 0],
-    scaleY: [0.8, 1.04, 1],
-    transition: { duration: 0.45 * d, ease: ICON_EASE },
+    y: [0, -2, 0],
+    scaleY: [0.84, 1.04, 1],
+    transition: { duration: 0.42 * d, ease: ICON_EASE },
   }),
 };
 
@@ -36,13 +37,17 @@ export const HouseIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -58,7 +63,7 @@ export const HouseIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={houseShellVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
         <m.path
@@ -66,7 +71,7 @@ export const HouseIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={houseDoorVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 21)}
         />
       </m.svg>
@@ -75,21 +80,21 @@ export const HouseIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
 );
 
 /* -------------------------------------------------------------------------- */
-/*  UserRoundIcon — head nods gently while shoulders settle (450ms)           */
+/*  UserRoundIcon — head nods 1px while shoulders settle (420ms)              */
 /* -------------------------------------------------------------------------- */
 const userHeadVariants: Variants = {
   normal: { y: 0, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    y: [0, -1.5, 0],
-    transition: { duration: 0.45 * d, ease: ICON_EASE },
+    y: [0, 1, -0.5, 0],
+    transition: { duration: 0.42 * d, ease: ICON_EASE },
   }),
 };
 
 const userShouldersVariants: Variants = {
   normal: { scaleX: 1, transition: { duration: 0.2, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    scaleX: [1, 1.04, 1],
-    transition: { duration: 0.45 * d, ease: ICON_EASE },
+    scaleX: [1, 1.03, 1],
+    transition: { duration: 0.42 * d, ease: ICON_EASE },
   }),
 };
 
@@ -99,13 +104,17 @@ export const UserRoundIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -123,7 +132,7 @@ export const UserRoundIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={userHeadVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 8)}
         />
         <m.path
@@ -132,7 +141,7 @@ export const UserRoundIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={userShouldersVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 21)}
         />
       </m.svg>
@@ -153,11 +162,12 @@ const gearVariants: Variants = {
 
 export const SettingsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function SettingsIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -170,7 +180,7 @@ export const SettingsIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={gearVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         >
           <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
@@ -203,11 +213,12 @@ const sunRaysVariants: Variants = {
 
 export const SunIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function SunIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -223,14 +234,14 @@ export const SunIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={sunCoreVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
         <m.g
           variants={sunRaysVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         >
           <path d="M12 2v2" />
@@ -260,11 +271,12 @@ const moonVariants: Variants = {
 
 export const MoonIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function MoonIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -278,7 +290,7 @@ export const MoonIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={moonVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
       </m.svg>
@@ -299,11 +311,12 @@ const chevronLeftVariants: Variants = {
 
 export const ChevronLeftIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function ChevronLeftIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -317,7 +330,7 @@ export const ChevronLeftIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>
           variants={chevronLeftVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
       </m.svg>
@@ -340,11 +353,12 @@ export const ChevronRightIcon = forwardRef<
   AnimatedIconHandle,
   AnimatedIconProps
 >(function ChevronRightIcon(props, ref) {
-  const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+  const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+  const speed = normalizeIconDuration(duration);
   const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
     isAnimated,
     ref,
-    { onMouseEnter, onMouseLeave },
+    { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
   );
 
   return (
@@ -358,7 +372,7 @@ export const ChevronRightIcon = forwardRef<
         variants={chevronRightVariants}
         initial="normal"
         animate={controls}
-        custom={duration}
+        custom={speed}
         style={viewBoxOrigin(12, 12)}
       />
     </m.svg>
@@ -378,11 +392,12 @@ const logOutArrowVariants: Variants = {
 
 export const LogOutIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function LogOutIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
 
     return (
@@ -396,7 +411,7 @@ export const LogOutIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={logOutArrowVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(15, 12)}
         >
           <polyline points="16 17 21 12 16 7" />
@@ -420,12 +435,14 @@ const shieldVariants: Variants = {
 
 export const ShieldIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
   function ShieldIcon(props, ref) {
-    const { duration = 1, isAnimated = true, onMouseEnter, onMouseLeave } = props;
+    const { duration = 1, isAnimated = true, duotone = false, active, triggerKey, disabled, onMouseEnter, onMouseLeave } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
+    const duo = duotoneFillProps(duotone);
 
     return (
       <m.svg
@@ -435,10 +452,11 @@ export const ShieldIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       >
         <m.path
           d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+          {...duo}
           variants={shieldVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(12, 12)}
         />
       </m.svg>
@@ -447,13 +465,13 @@ export const ShieldIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
 );
 
 /* -------------------------------------------------------------------------- */
-/*  KeyIcon — tilts like turning a key                                        */
+/*  KeyIcon — turns gently 8deg like turning a key                            */
 /* -------------------------------------------------------------------------- */
 const keyVariants: Variants = {
-  normal: { rotate: 0, transition: { duration: 0.25, ease: ICON_EASE } },
+  normal: { rotate: 0, transition: { duration: 0.22, ease: ICON_EASE } },
   animate: (d: number = 1) => ({
-    rotate: [0, -14, 10, -4, 0],
-    transition: { duration: 0.52 * d, ease: ICON_EASE },
+    rotate: [0, -8, 6, 0],
+    transition: { duration: 0.42 * d, ease: ICON_EASE },
   }),
 };
 
@@ -463,13 +481,17 @@ export const KeyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
       duration = 1,
       isAnimated = true,
       duotone = false,
+      active,
+      triggerKey,
+      disabled,
       onMouseEnter,
       onMouseLeave,
     } = props;
+    const speed = normalizeIconDuration(duration);
     const { controls, handleMouseEnter, handleMouseLeave } = useIconTrigger(
       isAnimated,
       ref,
-      { onMouseEnter, onMouseLeave },
+      { active, triggerKey, disabled, onMouseEnter, onMouseLeave },
     );
     const duo = duotoneFillProps(duotone);
 
@@ -483,7 +505,7 @@ export const KeyIcon = forwardRef<AnimatedIconHandle, AnimatedIconProps>(
           variants={keyVariants}
           initial="normal"
           animate={controls}
-          custom={duration}
+          custom={speed}
           style={viewBoxOrigin(7.5, 15.5)}
         >
           <path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" />

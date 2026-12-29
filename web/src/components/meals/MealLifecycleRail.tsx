@@ -1,5 +1,5 @@
 import React from 'react';
-import { m, useReducedMotion } from 'motion/react';
+import { m } from 'motion/react';
 import {
   CheckIcon,
   ChefHatIcon,
@@ -9,7 +9,7 @@ import {
 } from '@/components/icons';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/format';
-import { SPRINGS } from '@/lib/motion';
+import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import type { MealKind, MealStatus } from '@/lib/types';
 
 export interface MealLifecycleRailProps {
@@ -22,7 +22,7 @@ export interface MealLifecycleRailProps {
 interface RailStep {
   key: string;
   labelKey: string;
-  icon: React.ReactNode;
+  renderIcon: (active: boolean) => React.ReactNode;
   activeNodeClass: string;
   activeLabelClass: string;
 }
@@ -31,7 +31,7 @@ const HOME_STEPS: readonly RailStep[] = [
   {
     key: 'ordering',
     labelKey: 'meal.rail.ordering',
-    icon: <UtensilsIcon size={12} />,
+    renderIcon: (active) => <UtensilsIcon size={12} active={active} />,
     activeNodeClass:
       'border-transparent bg-brand-wash text-brand-text ring-4 ring-[color-mix(in_srgb,var(--brand-indicator)_18%,transparent)]',
     activeLabelClass: 'font-semibold text-brand-text',
@@ -39,7 +39,7 @@ const HOME_STEPS: readonly RailStep[] = [
   {
     key: 'cooking',
     labelKey: 'meal.rail.cooking',
-    icon: <ChefHatIcon size={12} />,
+    renderIcon: (active) => <ChefHatIcon size={12} active={active} />,
     activeNodeClass:
       'border-transparent bg-role-prep-bg text-role-prep ring-4 ring-[color-mix(in_srgb,var(--role-prep-solid)_18%,transparent)]',
     activeLabelClass: 'font-semibold text-role-prep',
@@ -47,7 +47,7 @@ const HOME_STEPS: readonly RailStep[] = [
   {
     key: 'done',
     labelKey: 'meal.rail.done',
-    icon: <CheckIcon size={12} strokeWidth={2.5} />,
+    renderIcon: (active) => <CheckIcon size={12} strokeWidth={2.5} active={active} />,
     activeNodeClass:
       'border-transparent bg-role-cook-bg text-role-cook ring-4 ring-[color-mix(in_srgb,var(--role-cook-solid)_18%,transparent)]',
     activeLabelClass: 'font-semibold text-role-cook',
@@ -58,7 +58,7 @@ const OUT_STEPS: readonly RailStep[] = [
   {
     key: 'planning',
     labelKey: 'meal.rail.planning',
-    icon: <StoreIcon size={12} />,
+    renderIcon: (active) => <StoreIcon size={12} active={active} />,
     activeNodeClass:
       'border-transparent bg-role-out-bg text-role-out ring-4 ring-[color-mix(in_srgb,var(--role-out-solid)_18%,transparent)]',
     activeLabelClass: 'font-semibold text-role-out',
@@ -66,7 +66,7 @@ const OUT_STEPS: readonly RailStep[] = [
   {
     key: 'outDone',
     labelKey: 'meal.rail.outDone',
-    icon: <CheckIcon size={12} strokeWidth={2.5} />,
+    renderIcon: (active) => <CheckIcon size={12} strokeWidth={2.5} active={active} />,
     activeNodeClass:
       'border-transparent bg-role-cook-bg text-role-cook ring-4 ring-[color-mix(in_srgb,var(--role-cook-solid)_18%,transparent)]',
     activeLabelClass: 'font-semibold text-role-cook',
@@ -80,7 +80,7 @@ export function MealLifecycleRail({
   className,
 }: MealLifecycleRailProps) {
   const t = useT();
-  const reduce = useReducedMotion();
+  const reduce = useLiveReducedMotion();
 
   if (status === 'cancelled') {
     return (
@@ -159,7 +159,11 @@ export function MealLifecycleRail({
                         : 'border-hairline bg-canvas text-ink-subtle',
                   )}
                 >
-                  {isDone ? <CheckIcon size={12} strokeWidth={2.5} /> : step.icon}
+                  {isDone ? (
+                    <CheckIcon size={12} strokeWidth={2.5} active={isDone} />
+                  ) : (
+                    step.renderIcon(isActive)
+                  )}
                 </span>
                 <span
                   className={cn(

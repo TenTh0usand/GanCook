@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, m, useIsPresent } from 'motion/react';
 import {
   ChefHatIcon,
+  PinIcon,
   PlusIcon,
   Trash2Icon,
   XIcon,
@@ -27,6 +29,7 @@ import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
 import { compressImage } from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import type { CategoryItem, DishCookLogItem, DishItem } from '@/lib/types';
 
 export interface DishFormSheetProps {
@@ -38,21 +41,64 @@ export interface DishFormSheetProps {
   onSaved: () => Promise<void> | void;
 }
 
-function PinGlyph() {
+function CookLogConfirmButtons({
+  logId,
+  busy,
+  cancelLabel,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}: {
+  logId: string;
+  busy: boolean;
+  cancelLabel: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const isPresent = useIsPresent();
+  const ref = useRef<HTMLDivElement>(null);
+  const locked = !isPresent || busy;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) el.inert = !isPresent;
+  }, [isPresent]);
+
   return (
-    <svg
-      width={13}
-      height={13}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.1}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
+    <div
+      ref={ref}
+      className={cn('flex shrink-0 items-center gap-1.5', !isPresent && 'pointer-events-none')}
     >
-      <path d="m15 3 6 6-2.5.4-4 4-.4 4.6-8-8 4.5-.5 4-4ZM10 14l-7 7" />
-    </svg>
+      <button
+        type="button"
+        data-cook-log-cancel={logId}
+        disabled={locked}
+        onClick={onCancel}
+        className="group/clc inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-surface-muted px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-hover disabled:opacity-45"
+      >
+        <span
+          data-press-inner="true"
+          className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/clc:scale-[0.94] motion-reduce:group-active/clc:scale-100"
+        >
+          {cancelLabel}
+        </span>
+      </button>
+      <button
+        type="button"
+        data-cook-log-confirm={logId}
+        disabled={locked}
+        onClick={onConfirm}
+        className="group/clok inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-danger-bg px-3 text-[13px] font-semibold text-danger transition-colors hover:bg-danger-solid hover:text-white disabled:opacity-45"
+      >
+        <span
+          data-press-inner="true"
+          className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/clok:scale-[0.94] motion-reduce:group-active/clok:scale-100"
+        >
+          {confirmLabel}
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -67,6 +113,7 @@ export function DishFormSheet({
   const { user } = useApp();
   const { locale, t } = useI18n();
   const toast = useToast();
+  const reduce = useLiveReducedMotion();
 
   const isEdit = dish !== null;
   const canEdit = !isEdit || dish.canEdit;
@@ -98,6 +145,22 @@ export function DishFormSheet({
   const [logDate, setLogDate] = useState(today);
   const [loggingCook, setLoggingCook] = useState(false);
   const [confirmDeleteLogId, setConfirmDeleteLogId] = useState<string | null>(null);
+  const confirmDeleteLogRef = useRef<string | null>(null);
+  const deletingLogRef = useRef(false);
+  const restoreFocusLogIdRef = useRef<string | null>(null);
+
+  const openConfirmCookLog = (logId: string) => {
+    restoreFocusLogIdRef.current = null;
+    confirmDeleteLogRef.current = logId;
+    setConfirmDeleteLogId(logId);
+  };
+
+  const cancelConfirmCookLog = () => {
+    const prevId = confirmDeleteLogRef.current;
+    confirmDeleteLogRef.current = null;
+    restoreFocusLogIdRef.current = prevId;
+    setConfirmDeleteLogId(null);
+  };
   const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
 
   const { rootCats, subCatsByParent, catNameMap } = useMemo(() => {
@@ -305,17 +368,22 @@ export function DishFormSheet({
   };
 
   const handleDeleteCookLog = async (logId: string) => {
-    if (deletingLogId) return;
+    if (confirmDeleteLogRef.current !== logId || deletingLogRef.current) return;
+    deletingLogRef.current = true;
     setDeletingLogId(logId);
     try {
       await api.dishes.deleteCookLog(logId);
       setCookLogs((prev) => prev.filter((l) => l.id !== logId));
       setCookTotal((prev) => Math.max(0, prev - 1));
+      if (confirmDeleteLogRef.current === logId) {
+        confirmDeleteLogRef.current = null;
+      }
       setConfirmDeleteLogId(null);
       void onSaved();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('err.network'));
     } finally {
+      deletingLogRef.current = false;
       setDeletingLogId(null);
     }
   };
@@ -405,10 +473,19 @@ export function DishFormSheet({
       }
     >
       {/* =================================================================
-          VIEW MODE — Editorial Dish Showcase + Safe Cook Log History
+          VIEW / EDIT BODY — 150ms + 6px directional swap, header & footer stay anchored
          ================================================================= */}
+      <AnimatePresence mode="wait" initial={false}>
       {!editing && dish ? (
-        <div className="space-y-4 pb-6 sm:space-y-4">
+        <m.div
+          key="dish-view-mode"
+          data-dish-sheet-mode="view"
+          initial={reduce ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: -4, transition: { duration: 0.12, ease: EASINGS.exit } }}
+          transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+          className="space-y-4 pb-6 sm:space-y-4"
+        >
           {/* Wider desktop crop (21:9, max-h-210px) so first screen shows date + log button intact */}
           <div
             className={cn(
@@ -435,7 +512,7 @@ export function DishFormSheet({
 
             {dish.pinned && (
               <span className="absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#201912]/55 px-3 py-1 text-[12px] font-semibold text-white backdrop-blur-md">
-                <PinGlyph />
+                <PinIcon size={13} strokeWidth={2.1} />
                 <span>{t('dishform.pinned')}</span>
               </span>
             )}
@@ -545,40 +622,55 @@ export function DishFormSheet({
                       </div>
 
                       {canDelLog && (
-                        confirming ? (
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={busyRow}
-                              onClick={() => setConfirmDeleteLogId(null)}
-                              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-surface-muted px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-hover disabled:opacity-45"
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          {confirming ? (
+                            <m.div
+                              key="confirm-bar"
+                              data-inline-confirm="cook-log"
+                              initial={reduce ? false : { opacity: 0, scale: 0.94, x: 6 }}
+                              animate={{ opacity: 1, scale: 1, x: 0 }}
+                              exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.94, x: 4, transition: { duration: 0.14, ease: EASINGS.exit } }}
+                              transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASINGS.out }}
+                              className="flex shrink-0 items-center"
                             >
-                              {t('common.cancel')}
-                            </button>
-                            <button
+                              <CookLogConfirmButtons
+                                logId={log.id}
+                                busy={busyRow}
+                                cancelLabel={t('common.cancel')}
+                                confirmLabel={t('common.confirm')}
+                                onCancel={cancelConfirmCookLog}
+                                onConfirm={() => void handleDeleteCookLog(log.id)}
+                              />
+                            </m.div>
+                          ) : (
+                            <m.button
+                              key="delete-trigger"
+                              ref={(el) => {
+                                if (el && restoreFocusLogIdRef.current === log.id) {
+                                  restoreFocusLogIdRef.current = null;
+                                  el.focus({ preventScroll: true });
+                                }
+                              }}
                               type="button"
-                              data-cook-log-confirm={log.id}
+                              data-cook-log-delete={log.id}
                               disabled={busyRow}
-                              onClick={() => void handleDeleteCookLog(log.id)}
-                              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-danger-bg px-3 text-[13px] font-semibold text-danger transition-colors hover:bg-danger-solid hover:text-white disabled:opacity-45"
+                              onClick={() => openConfirmCookLog(log.id)}
+                              aria-label={t('common.delete')}
+                              initial={reduce ? false : { opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              exit={{ opacity: 0, transition: { duration: reduce ? 0 : 0.1 } }}
+                              transition={{ duration: reduce ? 0 : 0.14 }}
+                              className="group/del -mr-2 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
                             >
-                              {t('common.confirm')}
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            data-cook-log-delete={log.id}
-                            disabled={busyRow}
-                            onClick={() => setConfirmDeleteLogId(log.id)}
-                            aria-label={t('common.delete')}
-                            className="group/del -mr-2 inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
-                          >
-                            <span className="inline-flex size-8 items-center justify-center rounded-full transition-colors group-hover/del:bg-danger-bg group-hover/del:text-danger">
-                              <Trash2Icon size={15} />
-                            </span>
-                          </button>
-                        )
+                              <span
+                                data-press-inner="true"
+                                className="inline-flex size-8 items-center justify-center rounded-full transition-[transform,scale,background-color,color] duration-100 group-hover/del:bg-danger-bg group-hover/del:text-danger group-active/del:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/del:scale-100"
+                              >
+                                <Trash2Icon size={15} />
+                              </span>
+                            </m.button>
+                          )}
+                        </AnimatePresence>
                       )}
                     </li>
                   );
@@ -592,12 +684,21 @@ export function DishFormSheet({
               {t('dishform.readOnlyHint')}
             </p>
           )}
-        </div>
+        </m.div>
       ) : (
         /* =================================================================
            EDIT / CREATE MODE — Clean Cardless V2 Form
            ================================================================= */
-        <form onSubmit={handleSave} className="space-y-5 pb-4">
+        <m.form
+          key="dish-edit-mode"
+          data-dish-sheet-mode="edit"
+          initial={reduce ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduce ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: -4, transition: { duration: 0.12, ease: EASINGS.exit } }}
+          transition={reduce ? { duration: 0 } : { duration: 0.15, ease: EASINGS.out }}
+          onSubmit={handleSave}
+          className="space-y-5 pb-4"
+        >
           {/* Photo Upload / Preview */}
           <div className="space-y-3">
             <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[20px] bg-surface-muted sm:aspect-[21/9] sm:max-h-[210px]">
@@ -828,8 +929,9 @@ export function DishFormSheet({
               )}
             </div>
           )}
-        </form>
+        </m.form>
       )}
+      </AnimatePresence>
     </DialogSheet>
   );
 }

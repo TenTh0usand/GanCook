@@ -1,5 +1,7 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { m } from 'motion/react';
 import { cn, formatScoreX10 } from '@/lib/format';
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 
 const STAR_PATH =
   'M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z';
@@ -123,8 +125,19 @@ export function HalfStarsPicker({
   className,
 }: HalfStarsPickerProps) {
   const baseId = useId();
+  const reduce = useLiveReducedMotion();
   const [draft, setDraft] = useState<string | null>(null);
+  const [popStar, setPopStar] = useState<{ idx: number; seq: number } | null>(null);
+  const prevValueRef = useRef<number | null>(value);
   const score = value != null ? Math.max(0, Math.min(5, value / 10)) : 0;
+
+  useEffect(() => {
+    const prev = prevValueRef.current;
+    prevValueRef.current = value;
+    if (reduce || value == null || prev === value) return;
+    const changedIdx = Math.max(0, Math.min(4, Math.ceil(value / 10) - 1));
+    setPopStar((cur) => ({ idx: changedIdx, seq: (cur?.seq ?? 0) + 1 }));
+  }, [value, reduce]);
 
   const commitText = (raw: string) => {
     setDraft(null);
@@ -175,24 +188,36 @@ export function HalfStarsPicker({
         aria-label={ariaLabel}
         className="inline-flex min-h-[44px] items-center gap-0"
       >
-        {[0, 1, 2, 3, 4].map((idx) => (
-          <button
-            key={idx}
-            type="button"
-            data-star-index={idx}
-            disabled={disabled}
-            onClick={(e) => handleStarClick(idx, e)}
-            onKeyDown={(e) => handleStarKeyDown(idx, e)}
-            aria-label={`${idx + 1} / 5`}
-            className="inline-flex size-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] transition-transform duration-150 ease-[var(--ease-out)] not-disabled:active:scale-[0.9] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
-          >
-            <StarGlyph
-              fillRatio={score - idx}
-              size={size}
-              clipId={`${baseId}-p-${idx}`}
-            />
-          </button>
-        ))}
+        {[0, 1, 2, 3, 4].map((idx) => {
+          const isPopped = !reduce && popStar?.idx === idx;
+          return (
+            <button
+              key={idx}
+              type="button"
+              data-star-index={idx}
+              disabled={disabled}
+              onClick={(e) => handleStarClick(idx, e)}
+              onKeyDown={(e) => handleStarKeyDown(idx, e)}
+              aria-label={`${idx + 1} / 5`}
+              className="group/star inline-flex size-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] disabled:opacity-45"
+            >
+              <m.span
+                key={isPopped ? `${idx}-${popStar.seq}` : `${idx}-rest`}
+                data-press-inner="true"
+                initial={false}
+                animate={isPopped ? { scale: [1, 1.12, 1] } : { scale: 1 }}
+                transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASINGS.out }}
+                className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/star:scale-[0.94] motion-reduce:transition-none motion-reduce:group-active/star:scale-100"
+              >
+                <StarGlyph
+                  fillRatio={score - idx}
+                  size={size}
+                  clipId={`${baseId}-p-${idx}`}
+                />
+              </m.span>
+            </button>
+          );
+        })}
       </div>
 
       {showNumericInput && (

@@ -1,6 +1,8 @@
 import React from 'react';
 import { Link, Navigate } from 'react-router-dom';
+import { AnimatePresence, m } from 'motion/react';
 import {
+  ArrowRightIcon,
   CameraIcon,
   ChartBarBigIcon,
   KeyIcon,
@@ -9,32 +11,18 @@ import {
   StoreIcon,
   SunIcon,
   UtensilsIcon,
+  useIconHover,
 } from '@/components/icons';
 import { BowlMark, RiceBowlArt } from '@/components/illustrations/KitchenArt';
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
-
-function ArrowRightGlyph() {
-  return (
-    <svg
-      width={16}
-      height={16}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 12h16m-6-6 6 6-6 6" />
-    </svg>
-  );
-}
+import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 
 export default function LandingPage() {
   const { loading, user, setupNeeded, familyName, isDark, toggleDarkLight } = useApp();
   const { locale, toggleLocale, t } = useI18n();
+  const reduce = useLiveReducedMotion();
+  const heroArrow = useIconHover<HTMLAnchorElement>();
 
   if (!loading && user) {
     return <Navigate to="/home" replace />;
@@ -122,9 +110,25 @@ export default function LandingPage() {
               type="button"
               onClick={toggleDarkLight}
               aria-label={isDark ? t('me.schemeLight') : t('me.schemeDark')}
-              className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink"
+              className="group/thm inline-flex size-11 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink"
             >
-              {isDark ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+              <span
+                data-press-inner="true"
+                className="inline-flex items-center justify-center transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/thm:scale-[0.94] motion-reduce:group-active/thm:scale-100"
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  <m.span
+                    key={isDark ? 'sun' : 'moon'}
+                    initial={reduce ? false : { opacity: 0, rotate: -24, scale: 0.8 }}
+                    animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                    exit={reduce ? { opacity: 0 } : { opacity: 0, rotate: 24, scale: 0.8 }}
+                    transition={reduce ? { duration: 0.08 } : { duration: 0.15, ease: EASINGS.out }}
+                    className="inline-flex items-center justify-center"
+                  >
+                    {isDark ? <SunIcon size={18} active /> : <MoonIcon size={18} active />}
+                  </m.span>
+                </AnimatePresence>
+              </span>
             </button>
 
             <Link
@@ -158,10 +162,16 @@ export default function LandingPage() {
           <div className="mt-8 flex flex-wrap items-center gap-5">
             <Link
               to={primaryHref}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-action px-6 text-[16px] font-semibold text-action-fg transition-transform duration-150 hover:bg-action-hover active:scale-[0.97]"
+              {...heroArrow.activationProps}
+              className="group/cta inline-flex min-h-[48px] items-center rounded-full bg-action px-6 text-[16px] font-semibold text-action-fg transition-colors duration-150 hover:bg-action-hover"
             >
-              <span>{primaryLabel}</span>
-              <ArrowRightGlyph />
+              <span
+                data-press-inner="true"
+                className="inline-flex items-center gap-2 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/cta:scale-[0.96] motion-reduce:group-active/cta:scale-100"
+              >
+                <span>{primaryLabel}</span>
+                <ArrowRightIcon ref={heroArrow.ref} size={16} strokeWidth={2.2} />
+              </span>
             </Link>
 
             <a
@@ -214,8 +224,22 @@ export default function LandingPage() {
           </div>
 
           <div className="mt-10 grid grid-cols-1 gap-x-10 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
-            {features.map((feat) => (
-              <article key={feat.key} className="border-t border-hairline pt-5">
+            {features.map((feat, idx) => (
+              <m.article
+                key={feat.key}
+                initial={reduce ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={
+                  reduce
+                    ? { duration: 0 }
+                    : {
+                        duration: 0.2,
+                        delay: Math.min(idx, 5) * 0.02,
+                        ease: EASINGS.out,
+                      }
+                }
+                className="border-t border-hairline pt-5"
+              >
                 <div className="mb-3 text-brand-text">{feat.icon}</div>
                 <h3 className="text-[17px] font-semibold leading-[24px] tracking-[-0.015em] text-ink">
                   {feat.title}
@@ -223,7 +247,7 @@ export default function LandingPage() {
                 <p className="mt-1.5 text-[14px] leading-[1.6] text-ink-muted">
                   {feat.desc}
                 </p>
-              </article>
+              </m.article>
             ))}
           </div>
         </section>
@@ -262,10 +286,15 @@ export default function LandingPage() {
           </div>
           <Link
             to={primaryHref}
-            className="inline-flex min-h-[46px] shrink-0 items-center gap-2 rounded-full bg-action px-6 text-[15px] font-semibold text-action-fg transition-transform duration-150 hover:bg-action-hover active:scale-[0.97]"
+            className="group/cta2 inline-flex min-h-[46px] shrink-0 items-center rounded-full bg-action px-6 text-[15px] font-semibold text-action-fg transition-colors duration-150 hover:bg-action-hover"
           >
-            <span>{setupNeeded ? t('landing.ctaSetupBtn') : t('landing.ctaBtn')}</span>
-            <ArrowRightGlyph />
+            <span
+              data-press-inner="true"
+              className="inline-flex items-center gap-2 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/cta2:scale-[0.96] motion-reduce:group-active/cta2:scale-100"
+            >
+              <span>{setupNeeded ? t('landing.ctaSetupBtn') : t('landing.ctaBtn')}</span>
+              <ArrowRightIcon size={16} strokeWidth={2.2} className="transition-transform duration-150 ease-[var(--ease-out)] group-hover/cta2:translate-x-[2px] motion-reduce:group-hover/cta2:translate-x-0" />
+            </span>
           </Link>
         </section>
       </main>
