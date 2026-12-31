@@ -59,7 +59,6 @@ impl Predicate for SkipMediaAndRangePredicate {
 pub fn build_router(state: Arc<AppState>) -> Router {
     let upload_routes = Router::new()
         .route("/api/v1/me", patch(auth::update_me))
-        .route("/api/v1/meals/{id}/photos", post(photos::upload_meal_photo))
         .route("/api/v1/dishes", post(menu::create_dish))
         .route("/api/v1/dishes/{id}", put(menu::update_dish))
         .route("/api/v1/dishes/{id}/photos", post(menu::add_dish_photo))
@@ -73,6 +72,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let media_upload_routes = Router::new()
         .route("/api/v1/media", post(media::upload_media))
+        .route("/api/v1/meals/{id}/photos", post(photos::upload_meal_photo))
         .layer(DefaultBodyLimit::max(MEDIA_UPLOAD_BODY_LIMIT));
 
     let import_routes = Router::new()

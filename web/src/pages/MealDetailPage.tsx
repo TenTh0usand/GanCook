@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, m } from 'motion/react';
 import {
@@ -20,6 +20,14 @@ import { MealLifecycleRail } from '@/components/meals/MealLifecycleRail';
 import { MealDrinksAdapter, isDefaultMealTitle } from '@/components/meals/MealDrinksAdapter';
 import { MealModeCard } from '@/components/meals/MealModeCard';
 import { MealGreeting, MealTitle } from '@/kit/meal';
+import {
+  HeroLiveEntry,
+  MealLightbox,
+  photoKey,
+  samePhoto,
+  type MealShot,
+  type PhotoKey,
+} from '@/kit/meal-live';
 import { MealPhotosSection } from '@/components/meals/MealPhotosSection';
 import { MealRolesCard } from '@/components/meals/MealRolesCard';
 import { OutingFormSheet } from '@/components/meals/OutingFormSheet';
@@ -65,6 +73,45 @@ function StarMiniGlyph() {
   );
 }
 
+function keyOfPhoto(p: MealPhotoItem): PhotoKey {
+  if (p.source === 'meal') return { id: p.id, scope: 'meal' };
+  return { id: p.id, scope: `review:${p.userId || 'orphan:' + p.id}` };
+}
+
+function makeMealShot(p: MealPhotoItem, timezone: string, en: boolean): MealShot {
+  const author = p.userName || '—';
+  const time = formatTimeHHMM(p.createdAt, timezone);
+  return {
+    ...keyOfPhoto(p),
+    video: uploadUrl(p.liveVideoPath) ?? undefined,
+    cover: uploadUrl(p.path) ?? uploadUrl(p.thumbPath) ?? '',
+    thumb: uploadUrl(p.thumbPath) ?? undefined,
+    alt: [author, time, en ? 'Meal photo' : '饭局照片'].join(' · '),
+    author,
+    time,
+    avatar: uploadUrl(p.userAvatarPath) ?? undefined,
+    votes: p.votes,
+    canDelete: p.canDelete,
+    voterStack: p.voters.length ? (
+      <AvatarStack users={p.voters} max={3} size="xs" />
+    ) : null,
+  };
+}
+
+function resolvePhotoKey(shots: readonly MealShot[], id: string | null): PhotoKey | null {
+  if (!id) return null;
+  const matches = shots.filter((p) => p.id === id);
+  return matches.length === 1 ? photoKey(matches[0]) : null;
+}
+
+function recordForKey(rows: readonly MealPhotoItem[], key: PhotoKey): MealPhotoItem {
+  const matches = rows.filter((p) => p.id === key.id);
+  if (matches.length !== 1 || !samePhoto(keyOfPhoto(matches[0]), key)) {
+    throw new Error('Photo record mismatch');
+  }
+  return matches[0];
+}
+
 export default function MealDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -90,6 +137,11 @@ export default function MealDetailPage() {
   const [pendingDuty, setPendingDuty] = useState<DutyKind | null>(null);
   const [togglingDishId, setTogglingDishId] = useState<string | null>(null);
 
+  // TableKit Meal Live Photo shared lightbox selection & audio preference
+  const [activePhoto, setActivePhoto] = useState<PhotoKey | null>(null);
+  const [liveMuted, setLiveMuted] = useState(true);
+  const photoHeadingRef = useRef<HTMLHeadingElement>(null);
+
   const fetchDetail = useCallback(async () => {
     if (!id) return;
     try {
@@ -107,6 +159,7 @@ export default function MealDetailPage() {
   useEffect(() => {
     setLoading(true);
     setBrokenCover(null);
+    setActivePhoto(null);
     void fetchDetail();
   }, [fetchDetail]);
 
@@ -177,6 +230,19 @@ export default function MealDetailPage() {
   const diningHHMM = formatTimeHHMM(meal.diningTime, timezone);
   const isOut = meal.kind === 'out';
   const showHeroPhoto = heroCoverUrl !== null && heroCoverUrl !== brokenCover;
+
+  // TableKit Meal Live Photo projections
+  const shots = detail.photos.map((p) => makeMealShot(p, timezone, locale === 'en'));
+  const coverKey = resolvePhotoKey(shots, detail.coverPhotoId);
+  const votedKey = resolvePhotoKey(shots, detail.myVotePhotoId);
+  const mealShots = shots.filter((p) => p.scope === 'meal');
+  const wallShots = mealShots.length > 0 ? mealShots : shots;
+  const matchingHero = shots.filter(
+    (p) => p.cover === heroCoverUrl || p.thumb === heroCoverUrl,
+  );
+  const heroShot =
+    matchingHero.find((p) => samePhoto(p, coverKey)) ??
+    (matchingHero.length === 1 ? matchingHero[0] : null);
 
   const canReopen = meal.status !== 'ordering' && detail.canManage;
   const canCancel = meal.status !== 'cancelled' && meal.status !== 'done' && detail.canManage;
@@ -374,6 +440,39 @@ export default function MealDetailPage() {
     void fetchDetail();
   };
 
+  const handleVoteByKey = async (key: PhotoKey) => {
+    if (!user) throw new Error('Forbidden');
+    const row = recordForKey(detail.photos, key);
+    handleOptimisticVote(row.id);
+    try {
+      const res = await api.meals.votePhoto(meal.id, row.id);
+      handleVoteSettled(res);
+    } catch (err) {
+      await fetchDetail();
+      const msg = err instanceof ApiError ? err.message : t('err.network');
+      toast.error(msg);
+      throw err;
+    }
+  };
+
+  const handleDeletePhotoByKey = async (key: PhotoKey) => {
+    const row = recordForKey(detail.photos, key);
+    if (!row.canDelete) throw new Error('Forbidden');
+    try {
+      await api.photos.delete(row.id);
+      handlePhotoDeleted(row.id);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : t('err.network');
+      toast.error(msg);
+      throw err;
+    }
+    try {
+      await fetchDetail();
+    } catch {
+      // Deletion already succeeded on server
+    }
+  };
+
   const openReviewComposer = () => {
     setReviewEditSeq((n) => n + 1);
     requestAnimationFrame(() => {
@@ -541,16 +640,19 @@ export default function MealDetailPage() {
 
               {/* Bottom Editorial Time & Meta */}
               <div className="mt-14">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <time
-                    className="text-[clamp(44px,13vw,58px)] font-normal leading-none tracking-[-0.055em]"
-                    style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
-                  >
-                    {diningHHMM}
-                  </time>
-                  <span className="text-[15px] font-semibold">
-                    {locale === 'en' ? 'Serve' : '开饭'}
-                  </span>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-2">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <time
+                      className="text-[clamp(44px,13vw,58px)] font-normal leading-none tracking-[-0.055em]"
+                      style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+                    >
+                      {diningHHMM}
+                    </time>
+                    <span className="text-[15px] font-semibold">
+                      {locale === 'en' ? 'Serve' : '开饭'}
+                    </span>
+                  </div>
+                  <HeroLiveEntry photo={heroShot} onOpen={setActivePhoto} />
                 </div>
                 <p className="mt-1.5 text-[14px] font-medium text-white/90 tabular-nums">
                   {statusLineText}
@@ -927,26 +1029,28 @@ export default function MealDetailPage() {
             </section>
           )}
 
-          {/* Photo Wall + Upload + Lightbox */}
+          {/* Photo Wall + Upload (TableKit MealPhotosSection) */}
           <MealPhotosSection
             mealId={meal.id}
             photos={detail.photos}
-            coverPhotoId={detail.coverPhotoId}
+            wallShots={wallShots}
+            coverKey={coverKey}
+            canAdd={Boolean(user)}
+            headingRef={photoHeadingRef}
+            onOpenPhoto={setActivePhoto}
             onPhotosChanged={fetchDetail}
             onPhotoAdded={handlePhotoAdded}
-            onPhotoDeleted={handlePhotoDeleted}
           />
 
           {/* Cover Photo Voting (shown when >= 2 photos) */}
-          {detail.photos.length >= 2 && (
+          {shots.length >= 2 && (
             <PhotoVoteSection
-              mealId={meal.id}
               photos={detail.photos}
-              coverPhotoId={detail.coverPhotoId}
-              myVotePhotoId={detail.myVotePhotoId}
-              onOptimisticVote={handleOptimisticVote}
-              onVoteSettled={handleVoteSettled}
-              onVoteFailed={() => void fetchDetail()}
+              shots={shots}
+              coverKey={coverKey}
+              votedKey={votedKey}
+              canVote={Boolean(user)}
+              onVote={handleVoteByKey}
             />
           )}
 
@@ -971,7 +1075,9 @@ export default function MealDetailPage() {
                 avgDims={detail.avgDims}
                 avgScoreX10={meal.avgScoreX10}
                 photos={detail.photos}
+                shots={shots}
                 currentUser={user}
+                onOpenPhoto={setActivePhoto}
                 onRefresh={fetchDetail}
                 openEditSignal={reviewEditSeq}
               />
@@ -979,6 +1085,17 @@ export default function MealDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Shared Meal & Review Live Photo Lightbox (mounted once per meal) */}
+      <MealLightbox
+        photos={shots}
+        active={activePhoto}
+        onChange={setActivePhoto}
+        muted={liveMuted}
+        onMutedChange={setLiveMuted}
+        returnFocus={photoHeadingRef}
+        onDelete={handleDeletePhotoByKey}
+      />
 
       {/* Outing Form Sheet */}
       <OutingFormSheet

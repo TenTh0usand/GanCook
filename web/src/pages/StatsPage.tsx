@@ -22,6 +22,16 @@ import {
   type StatsSection,
 } from '@/kit/journal';
 import type { LivePhoto } from '@/kit/live';
+import { SectionNav } from '@/kit/menu';
+import {
+  NotesWorkspace,
+  noteGroup,
+  useNotesPages,
+  type NoteEntry,
+  type NotesLoader,
+  type NotesQuery,
+  type NotesView,
+} from '@/kit/notes';
 import { api } from '@/lib/api';
 import { cn, formatCents, formatScoreX10, uploadUrl } from '@/lib/format';
 import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
@@ -208,8 +218,129 @@ function mapSummaryToKitEntry(
   };
 }
 
+function toNote(
+  summary: JournalSummary,
+  detail: JournalDetailResponse | undefined,
+  locale: 'zh' | 'en',
+): NoteEntry {
+  const entry = mapSummaryToKitEntry(summary, detail, locale);
+  if (entry.kind !== 'notes') throw new Error('Expected shouza');
+  const group = noteGroup(summary.noteType);
+  return {
+    ...entry,
+    subtitle: summary.subtitle?.trim() || undefined,
+    noteType: group === 'unclassified' ? null : group,
+    tags: summary.tags,
+  };
+}
+
+function createServerNotesLoader(locale: 'zh' | 'en'): NotesLoader {
+  return async ({ query, offset, limit, signal }) => {
+    signal.throwIfAborted();
+    const res = await api.journals.list({
+      section: 'shouza',
+      noteQuick: query.quick,
+      noteType: query.type,
+      dishId: query.dishId,
+      tag: query.tag,
+      sort: 'visited_desc',
+      offset,
+      limit,
+    });
+    signal.throwIfAborted();
+    const counts = res.facets.noteTypeCounts ?? {
+      daily: 0,
+      recipe: 0,
+      practice: 0,
+      tip: 0,
+      unclassified: 0,
+    };
+    return {
+      entries: res.journals.map((row) => toNote(row, undefined, locale)),
+      total: res.total,
+      facets: {
+        counts: {
+          daily: counts.daily,
+          recipe: counts.recipe,
+          practice: counts.practice,
+          tip: counts.tip,
+          unclassified: counts.unclassified,
+        },
+        dishes: (res.facets.dishes ?? []).map((d) => ({
+          id: d.id,
+          label: d.name,
+        })),
+        tags: (res.facets.tags ?? []).map((t) => t.name),
+      },
+    };
+  };
+}
+
+function KitchenSection({
+  locale,
+  articleId,
+  revision,
+  handleSectionChange,
+  handleArticleChange,
+  openComposer,
+  navigate,
+}: {
+  locale: 'zh' | 'en';
+  articleId: string | null;
+  revision: number;
+  handleSectionChange: (section: StatsSection) => void;
+  handleArticleChange: (id: string | null) => void;
+  openComposer: (id: string) => Promise<void>;
+  navigate: (path: string) => void;
+}) {
+  const [query, setQuery] = useState<NotesQuery>({});
+  const [view, setView] = useState<NotesView>('timeline');
+  const loader = useMemo(
+    () => createServerNotesLoader(locale),
+    [locale, revision],
+  );
+  const source = useNotesPages(query, loader, JOURNAL_PAGE_SIZE);
+  const loadDetail = useCallback(
+    async (id: string, signal: AbortSignal) => {
+      const detail = await api.journals.detail(id);
+      signal.throwIfAborted();
+      return toNote(detail.journal, detail, locale);
+    },
+    [locale, revision],
+  );
+
+  return (
+    <div className="mx-auto max-w-[960px]">
+      <div className="gc-j-nav">
+        <SectionNav
+          section="stats"
+          variant="inline"
+          value="notes"
+          onChange={(next) => {
+            if (next === 'cooking' || next === 'dining') {
+              handleSectionChange(next);
+            }
+          }}
+        />
+      </div>
+      <NotesWorkspace
+        source={source}
+        query={query}
+        onQueryChange={setQuery}
+        view={view}
+        onViewChange={setView}
+        articleId={articleId}
+        onArticleChange={handleArticleChange}
+        loadDetail={loadDetail}
+        onEdit={openComposer}
+        onDish={(id) => navigate('/dishes?dish=' + encodeURIComponent(id))}
+      />
+    </div>
+  );
+}
+
 export default function StatsPage() {
-  const { user, today } = useApp();
+  const { user, familyName, today } = useApp();
   const { locale, t } = useI18n();
   const reduce = useLiveReducedMotion();
   const location = useLocation();
@@ -235,8 +366,7 @@ export default function StatsPage() {
   const [diningItems, setDiningItems] = useState<JournalSummary[]>([]);
   const [diningTotal, setDiningTotal] = useState(0);
   const [diningFacets, setDiningFacets] = useState<JournalFacets>(EMPTY_FACETS);
-  const [notesItems, setNotesItems] = useState<JournalSummary[]>([]);
-  const [notesTotal, setNotesTotal] = useState(0);
+  const [notesRevision, setNotesRevision] = useState(0);
   const [journalDetails, setJournalDetails] = useState<
     Record<string, JournalDetailResponse>
   >({});
@@ -302,37 +432,13 @@ export default function StatsPage() {
     [],
   );
 
-  const loadNotesPage = useCallback(async (offset: number, append: boolean) => {
-    if (append) setLoadingMore(true);
-    else setJournalsStatus('loading');
-    try {
-      const res = await api.journals.list({
-        section: 'shouza',
-        offset,
-        limit: JOURNAL_PAGE_SIZE,
-      });
-      const rows = Array.isArray(res?.journals) ? res.journals : [];
-      setNotesTotal(typeof res?.total === 'number' ? res.total : rows.length);
-      setNotesItems((prev) => {
-        if (!append) return rows;
-        const seen = new Set(prev.map((j) => j.id));
-        return [...prev, ...rows.filter((j) => !seen.has(j.id))];
-      });
-      setJournalsStatus('ready');
-    } catch {
-      if (!append) setJournalsStatus('error');
-    } finally {
-      setLoadingMore(false);
-    }
-  }, []);
-
   const reloadCurrentJournals = useCallback(async () => {
     if (section === 'dining') {
       await loadDiningPage(0, filters, false);
     } else if (section === 'notes') {
-      await loadNotesPage(0, false);
+      setNotesRevision((r) => r + 1);
     }
-  }, [section, filters, loadDiningPage, loadNotesPage]);
+  }, [section, filters, loadDiningPage]);
 
   useEffect(() => {
     void loadStats();
@@ -341,14 +447,12 @@ export default function StatsPage() {
   useEffect(() => {
     if (section === 'dining') {
       void loadDiningPage(0, filters, false);
-    } else if (section === 'notes') {
-      void loadNotesPage(0, false);
     }
-  }, [section, filters, loadDiningPage, loadNotesPage]);
+  }, [section, filters, loadDiningPage]);
 
-  // Fetch full detail (bodyMd + full media[] + dishes[] + sameVenueHistory[]) whenever an article opens
+  // Fetch full detail (bodyMd + full media[] + dishes[] + sameVenueHistory[]) whenever a dining article opens
   useEffect(() => {
-    if (!articleId) return;
+    if (!articleId || section === 'notes') return;
     let cancelled = false;
     api.journals
       .detail(articleId)
@@ -363,7 +467,7 @@ export default function StatsPage() {
     return () => {
       cancelled = true;
     };
-  }, [articleId]);
+  }, [articleId, section]);
 
   const handleSectionChange = useCallback(
     (next: StatsSection) => {
@@ -415,17 +519,17 @@ export default function StatsPage() {
 
   const kitEntries = useMemo<JournalEntry[]>(
     () =>
-      [...diningItems, ...notesItems].map((s) =>
+      diningItems.map((s) =>
         mapSummaryToKitEntry(s, journalDetails[s.id], locale),
       ),
-    [diningItems, notesItems, journalDetails, locale],
+    [diningItems, journalDetails, locale],
   );
 
   const activeDetail = articleId ? journalDetails[articleId] : undefined;
   const activeEntry = useMemo<JournalEntry | null>(() => {
-    if (!articleId || !activeDetail) return null;
+    if (!articleId || !activeDetail || section === 'notes') return null;
     return mapSummaryToKitEntry(activeDetail.journal, activeDetail, locale);
-  }, [articleId, activeDetail, locale]);
+  }, [articleId, activeDetail, locale, section]);
 
   const facetCities = useMemo(
     () => diningFacets.cities.map((c) => ({ id: c.name, label: c.name })),
@@ -436,29 +540,15 @@ export default function StatsPage() {
     [diningFacets],
   );
 
-  const sectionTotalCount = section === 'dining' ? diningTotal : notesTotal;
+  const sectionTotalCount = section === 'dining' ? diningTotal : undefined;
   const sectionHasMore =
-    section === 'dining'
-      ? diningItems.length < diningTotal
-      : section === 'notes'
-        ? notesItems.length < notesTotal
-        : false;
+    section === 'dining' ? diningItems.length < diningTotal : false;
   const handleLoadMore = useCallback(() => {
     if (loadingMore) return;
     if (section === 'dining') {
       void loadDiningPage(diningItems.length, filters, true);
-    } else if (section === 'notes') {
-      void loadNotesPage(notesItems.length, true);
     }
-  }, [
-    loadingMore,
-    section,
-    diningItems.length,
-    notesItems.length,
-    filters,
-    loadDiningPage,
-    loadNotesPage,
-  ]);
+  }, [loadingMore, section, diningItems.length, filters, loadDiningPage]);
 
   const toggleKind = (kind: RoleKind) => {
     setVisibleKinds((prev) => {
@@ -748,31 +838,44 @@ export default function StatsPage() {
         }
       />
 
-      <JournalWorkspace
-        value={section}
-        onChange={handleSectionChange}
-        cooking={cookingContent}
-        entries={kitEntries}
-        activeEntry={activeEntry}
-        totalCount={section === 'cooking' ? undefined : sectionTotalCount}
-        hasMore={sectionHasMore}
-        loadingMore={loadingMore}
-        onLoadMore={handleLoadMore}
-        facetCities={facetCities}
-        facetCategories={facetCategories}
-        articleId={articleId}
-        onArticleChange={handleArticleChange}
-        filters={filters}
-        onFiltersChange={setFilters}
-        diningView={diningView}
-        onDiningViewChange={setDiningView}
-        status={journalsStatus}
-        onRetry={() => void reloadCurrentJournals()}
-        onEdit={(id) => void openComposer(id)}
-        onDish={(dishId) =>
-          navigate(`/dishes?dish=${encodeURIComponent(dishId)}`)
-        }
-      />
+      {section === 'notes' ? (
+        <KitchenSection
+          key={`${user?.id ?? 'guest'}:${familyName}`}
+          locale={locale}
+          articleId={articleId}
+          revision={notesRevision}
+          handleSectionChange={handleSectionChange}
+          handleArticleChange={handleArticleChange}
+          openComposer={openComposer}
+          navigate={(path) => navigate(path)}
+        />
+      ) : (
+        <JournalWorkspace
+          value={section}
+          onChange={handleSectionChange}
+          cooking={cookingContent}
+          entries={kitEntries}
+          activeEntry={activeEntry}
+          totalCount={section === 'cooking' ? undefined : sectionTotalCount}
+          hasMore={sectionHasMore}
+          loadingMore={loadingMore}
+          onLoadMore={handleLoadMore}
+          facetCities={facetCities}
+          facetCategories={facetCategories}
+          articleId={articleId}
+          onArticleChange={handleArticleChange}
+          filters={filters}
+          onFiltersChange={setFilters}
+          diningView={diningView}
+          onDiningViewChange={setDiningView}
+          status={journalsStatus}
+          onRetry={() => void reloadCurrentJournals()}
+          onEdit={(id) => void openComposer(id)}
+          onDish={(dishId) =>
+            navigate(`/dishes?dish=${encodeURIComponent(dishId)}`)
+          }
+        />
+      )}
 
       {/* Same-venue historical visits comparison strip when reading a Royal Dining article */}
       {section === 'dining' &&
@@ -824,15 +927,15 @@ export default function StatsPage() {
         availableDishes={availableDishes}
         onClose={() => setEditorOpen(false)}
         onSaved={async (savedId, deleted) => {
+          setJournalDetails((prev) => {
+            const next = { ...prev };
+            delete next[savedId];
+            return next;
+          });
           await reloadCurrentJournals();
           if (deleted) {
             handleArticleChange(null);
-            setJournalDetails((prev) => {
-              const next = { ...prev };
-              delete next[savedId];
-              return next;
-            });
-          } else {
+          } else if (section !== 'notes') {
             try {
               const fresh = await api.journals.detail(savedId);
               setJournalDetails((prev) => ({ ...prev, [savedId]: fresh }));

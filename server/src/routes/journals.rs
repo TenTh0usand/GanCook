@@ -19,6 +19,29 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
+pub const MAX_JOURNAL_DISHES: usize = 50;
+
+fn normalize_and_validate_dish_ids(raw: &[String]) -> AppResult<Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for did in raw {
+        let clean = did.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        if seen.insert(clean.to_string()) {
+            out.push(clean.to_string());
+        }
+    }
+    if out.len() > MAX_JOURNAL_DISHES {
+        return Err(AppError::bad_request(
+            "TOO_MANY_DISHES",
+            format!("At most {MAX_JOURNAL_DISHES} dishes can be linked to a journal entry"),
+        ));
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JournalMediaItem {
@@ -43,6 +66,7 @@ pub struct JournalDishRef {
 pub struct JournalSummary {
     pub id: String,
     pub section: String,
+    pub note_type: Option<String>,
     pub title: String,
     pub subtitle: Option<String>,
     pub excerpt: String,
@@ -113,11 +137,32 @@ pub struct YearFacet {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DishFacet {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteTypeCounts {
+    pub daily: usize,
+    pub recipe: usize,
+    pub practice: usize,
+    pub tip: usize,
+    pub unclassified: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct JournalFacets {
     pub cities: Vec<FacetCount>,
     pub categories: Vec<FacetCount>,
     pub venues: Vec<VenueFacet>,
     pub years: Vec<YearFacet>,
+    pub tags: Vec<FacetCount>,
+    pub dishes: Vec<DishFacet>,
+    pub note_type_counts: NoteTypeCounts,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -137,14 +182,40 @@ pub struct JournalDetailResponse {
     pub same_venue_history: Vec<SameVenueHistoryItem>,
 }
 
+fn deserialize_opt_bool_flexible<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<JsonValue>::deserialize(deserializer)?;
+    let Some(v) = val else {
+        return Ok(None);
+    };
+    match v {
+        JsonValue::Bool(b) => Ok(Some(b)),
+        JsonValue::Number(n) => Ok(Some(n.as_i64().unwrap_or(0) != 0)),
+        JsonValue::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "" => Ok(None),
+            "1" | "true" | "yes" | "on" => Ok(Some(true)),
+            "0" | "false" | "no" | "off" => Ok(Some(false)),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListJournalsQuery {
     pub section: Option<String>,
+    pub note_type: Option<String>,
+    pub note_quick: Option<String>,
     pub city: Option<String>,
     pub category: Option<String>,
     pub venue: Option<String>,
     pub tag: Option<String>,
+    pub dish_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool_flexible")]
+    pub has_live: Option<bool>,
     pub min_score: Option<f64>,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -171,10 +242,21 @@ where
     Ok(Some(Option::<f64>::deserialize(deserializer)?))
 }
 
+fn deserialize_nullable_opt_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveJournalInput {
     pub section: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_opt_string")]
+    pub note_type: Option<Option<String>>,
     pub title: Option<String>,
     pub subtitle: Option<String>,
     pub body_md: Option<String>,
@@ -207,6 +289,18 @@ fn normalize_section(raw: Option<&str>) -> &'static str {
     }
 }
 
+/// Strictly accept only the 4 canonical Kitchen Note types (`daily | recipe | practice | tip`).
+/// Unknown, empty, or missing values are stored as `None` (unclassified); never inferred.
+pub fn normalize_note_type(raw: Option<&str>) -> Option<String> {
+    match raw.map(str::trim) {
+        Some("daily") => Some("daily".to_string()),
+        Some("recipe") => Some("recipe".to_string()),
+        Some("practice") => Some("practice".to_string()),
+        Some("tip") => Some("tip".to_string()),
+        _ => None,
+    }
+}
+
 fn normalize_status(raw: Option<&str>) -> &'static str {
     match raw.map(str::trim) {
         Some("draft") => "draft",
@@ -231,7 +325,7 @@ fn parse_tags_json(val: Option<&JsonValue>) -> Vec<String> {
     let mut out = Vec::new();
     for t in raw_list {
         let clean: String = t.trim().chars().take(16).collect();
-        if !clean.is_empty() && seen.insert(clean.clone()) {
+        if !clean.is_empty() && seen.insert(clean.to_lowercase()) {
             out.push(clean);
             if out.len() >= 12 {
                 break;
@@ -292,6 +386,7 @@ fn make_excerpt(body_md: &str) -> String {
 struct RawJournalRow {
     id: String,
     section: String,
+    note_type: Option<String>,
     title: String,
     subtitle: Option<String>,
     body_md: String,
@@ -319,7 +414,8 @@ fn fetch_raw_journals(conn: &Connection, single_id: Option<&str>) -> AppResult<V
                            j.venue_id, COALESCE(j.venue_name, v.name), j.city, j.district,
                            j.cuisine_category, j.tags, j.score_x10, j.cost_cents, j.headcount,
                            j.meal_id, j.cover_media_id, j.pinned, j.status,
-                           u.id, u.name, u.avatar_path, u.is_admin, j.created_at, j.updated_at
+                           u.id, u.name, u.avatar_path, u.is_admin, j.created_at, j.updated_at,
+                           j.note_type
                     FROM food_journals j
                     LEFT JOIN venues v ON v.id = j.venue_id
                     LEFT JOIN users u ON u.id = j.author_id";
@@ -334,9 +430,11 @@ fn fetch_raw_journals(conn: &Connection, single_id: Option<&str>) -> AppResult<V
             avatar_path: r.get::<_, Option<String>>(21).unwrap_or(None),
             is_admin: r.get::<_, Option<i64>>(22).unwrap_or(None).unwrap_or(0) != 0,
         });
+        let raw_note_type: Option<String> = r.get(25)?;
         Ok(RawJournalRow {
             id: r.get(0)?,
             section: r.get(1)?,
+            note_type: normalize_note_type(raw_note_type.as_deref()),
             title: r.get(2)?,
             subtitle: r.get(3)?,
             body_md: r.get(4)?,
@@ -368,7 +466,7 @@ fn fetch_raw_journals(conn: &Connection, single_id: Option<&str>) -> AppResult<V
         Ok(rows)
     } else {
         let mut stmt = conn.prepare(&format!(
-            "{base_sql} ORDER BY j.pinned DESC, j.visited_at DESC, j.created_at DESC"
+            "{base_sql} ORDER BY j.pinned DESC, j.visited_at DESC, j.created_at DESC, j.id ASC"
         ))?;
         let rows = stmt
             .query_map([], map_row)?
@@ -496,6 +594,7 @@ fn hydrate_journal_summary(
     let summary = JournalSummary {
         id: row.id,
         section: row.section,
+        note_type: row.note_type,
         title: row.title,
         subtitle: row.subtitle,
         excerpt,
@@ -525,11 +624,16 @@ fn hydrate_journal_summary(
     Ok((summary, row.body_md))
 }
 
-fn compute_facets(rows: &[RawJournalRow]) -> JournalFacets {
+fn compute_facets(
+    rows: &[RawJournalRow],
+    dishes_by_journal: &HashMap<String, Vec<JournalDishRef>>,
+) -> JournalFacets {
     let mut city_cnt: HashMap<String, usize> = HashMap::new();
     let mut cat_cnt: HashMap<String, usize> = HashMap::new();
     let mut venue_cnt: HashMap<String, usize> = HashMap::new();
     let mut year_cnt: HashMap<String, usize> = HashMap::new();
+    let mut tag_cnt: HashMap<String, (String, usize)> = HashMap::new();
+    let mut dish_cnt: HashMap<String, (String, usize)> = HashMap::new();
 
     for r in rows {
         if let Some(ref c) = r.city {
@@ -552,6 +656,30 @@ fn compute_facets(rows: &[RawJournalRow]) -> JournalFacets {
         }
         if r.visited_at.len() >= 4 {
             *year_cnt.entry(r.visited_at[..4].to_string()).or_insert(0) += 1;
+        }
+        let mut seen_tags_for_row: HashSet<String> = HashSet::new();
+        for tag in &r.tags {
+            let t = tag.trim();
+            if !t.is_empty() {
+                let key = t.to_lowercase();
+                if seen_tags_for_row.insert(key.clone()) {
+                    let entry = tag_cnt
+                        .entry(key)
+                        .or_insert_with(|| (t.to_string(), 0));
+                    entry.1 += 1;
+                }
+            }
+        }
+        if let Some(dlist) = dishes_by_journal.get(&r.id) {
+            let mut seen_for_row = HashSet::new();
+            for d in dlist {
+                if seen_for_row.insert(d.id.as_str()) {
+                    let entry = dish_cnt
+                        .entry(d.id.clone())
+                        .or_insert_with(|| (d.name.clone(), 0));
+                    entry.1 += 1;
+                }
+            }
         }
     }
 
@@ -583,12 +711,66 @@ fn compute_facets(rows: &[RawJournalRow]) -> JournalFacets {
         .collect();
     years.sort_by(|a, b| b.year.cmp(&a.year));
 
+    let mut tags: Vec<FacetCount> = tag_cnt
+        .into_iter()
+        .map(|(_key, (name, count))| FacetCount { name, count })
+        .collect();
+    tags.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let mut dishes: Vec<DishFacet> = dish_cnt
+        .into_iter()
+        .map(|(id, (name, count))| DishFacet { id, name, count })
+        .collect();
+    dishes.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+
     JournalFacets {
         cities,
         categories,
         venues,
         years,
+        tags,
+        dishes,
+        note_type_counts: NoteTypeCounts::default(),
     }
+}
+
+fn compute_note_type_counts(rows: &[RawJournalRow]) -> NoteTypeCounts {
+    let mut counts = NoteTypeCounts::default();
+    for r in rows {
+        match r.note_type.as_deref() {
+            Some("daily") => counts.daily += 1,
+            Some("recipe") => counts.recipe += 1,
+            Some("practice") => counts.practice += 1,
+            Some("tip") => counts.tip += 1,
+            _ => counts.unclassified += 1,
+        }
+    }
+    counts
+}
+
+fn load_live_journal_ids(conn: &Connection) -> AppResult<HashSet<String>> {
+    let mut set = HashSet::new();
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT jm.journal_id
+         FROM journal_media jm
+         INNER JOIN media_assets m ON m.id = jm.media_id
+         WHERE m.kind = 'live_photo'
+         UNION
+         SELECT j.id
+         FROM food_journals j
+         INNER JOIN media_assets m ON m.id = j.cover_media_id
+         WHERE m.kind = 'live_photo'",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    for row in rows {
+        set.insert(row?);
+    }
+    Ok(set)
 }
 
 pub fn list_journals_core(
@@ -614,7 +796,9 @@ pub fn list_journals_core(
         rows.retain(|r| r.status == status_filter);
     }
 
-    let facets = compute_facets(&rows);
+    let scoped_ids: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let scoped_dishes_map = load_journal_dishes_map(conn, &scoped_ids)?;
+    let mut facets = compute_facets(&rows, &scoped_dishes_map);
 
     // Apply multi-dimensional filters
     if let Some(city) = q.city.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -644,6 +828,17 @@ pub fn list_journals_core(
     if let Some(tag) = q.tag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let needle = tag.to_lowercase();
         rows.retain(|r| r.tags.iter().any(|t| t.to_lowercase() == needle));
+    }
+    if let Some(dish_id) = q.dish_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        rows.retain(|r| {
+            scoped_dishes_map
+                .get(&r.id)
+                .is_some_and(|list| list.iter().any(|d| d.id == dish_id))
+        });
+    }
+    if let Some(want_live) = q.has_live {
+        let live_ids = load_live_journal_ids(conn)?;
+        rows.retain(|r| live_ids.contains(&r.id) == want_live);
     }
     if let Some(min_sc) = q.min_score.and_then(parse_min_score_x10) {
         rows.retain(|r| r.score_x10.is_some_and(|s| s >= min_sc));
@@ -675,19 +870,74 @@ pub fn list_journals_core(
         });
     }
 
+    // Compute noteTypeCounts AFTER dishId/tag/search filters and BEFORE noteType/noteQuick filters
+    // so quick-nav and type counts accurately reflect the active dish/tag intersection.
+    facets.note_type_counts = compute_note_type_counts(&rows);
+
+    // Exact noteType takes precedence over noteQuick. Legacy unclassified notes (NULL) NEVER
+    // leak into `daily` or `insights`; they appear only in `all` or exact `noteType=unclassified`.
+    let exact_note_type = q
+        .note_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all");
+    if let Some(nt) = exact_note_type {
+        match nt {
+            "daily" | "recipe" | "practice" | "tip" => {
+                rows.retain(|r| r.note_type.as_deref() == Some(nt));
+            }
+            "unclassified" => {
+                rows.retain(|r| {
+                    !matches!(
+                        r.note_type.as_deref(),
+                        Some("daily" | "recipe" | "practice" | "tip")
+                    )
+                });
+            }
+            _ => rows.clear(),
+        }
+    } else if let Some(quick) = q.note_quick.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match quick {
+            "daily" => rows.retain(|r| r.note_type.as_deref() == Some("daily")),
+            "insights" => rows.retain(|r| {
+                matches!(r.note_type.as_deref(), Some("recipe" | "practice" | "tip"))
+            }),
+            _ => {}
+        }
+    }
+
     match q.sort.as_deref() {
         Some("score_desc") => rows.sort_by(|a, b| {
             b.score_x10
                 .unwrap_or(0)
                 .cmp(&a.score_x10.unwrap_or(0))
                 .then_with(|| b.visited_at.cmp(&a.visited_at))
+                .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| a.id.cmp(&b.id))
         }),
-        Some("updated_desc") => rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at)),
+        Some("updated_desc") => rows.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.id.cmp(&b.id))
+        }),
+        Some("visited_desc") => rows.sort_by(|a, b| {
+            b.visited_at
+                .cmp(&a.visited_at)
+                .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| a.id.cmp(&b.id))
+        }),
+        _ if section_filter == Some("shouza") => rows.sort_by(|a, b| {
+            b.visited_at
+                .cmp(&a.visited_at)
+                .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| a.id.cmp(&b.id))
+        }),
         _ => rows.sort_by(|a, b| {
             b.pinned
                 .cmp(&a.pinned)
                 .then_with(|| b.visited_at.cmp(&a.visited_at))
                 .then_with(|| b.created_at.cmp(&a.created_at))
+                .then_with(|| a.id.cmp(&b.id))
         }),
     }
 
@@ -897,6 +1147,11 @@ pub fn create_journal_core(
 
     let settings = get_family_settings(conn, default_tz)?;
     let section = normalize_section(input.section.as_deref());
+    let note_type = if section == "shouza" {
+        normalize_note_type(input.note_type.as_ref().and_then(|o| o.as_deref()))
+    } else {
+        None
+    };
     let status = normalize_status(input.status.as_deref());
     let subtitle = input
         .subtitle
@@ -956,6 +1211,10 @@ pub fn create_journal_core(
     let pinned = i64::from(input.pinned.unwrap_or(false));
 
     let media_entries = resolve_media_entries(input).unwrap_or_default();
+    let validated_dish_ids = match input.dish_ids {
+        Some(ref list) => Some(normalize_and_validate_dish_ids(list)?),
+        None => None,
+    };
 
     let id = Uuid::new_v4().to_string();
     let now = now_sec();
@@ -1016,13 +1275,14 @@ pub fn create_journal_core(
 
         tx.execute(
             "INSERT INTO food_journals
-             (id, section, title, subtitle, body_md, visited_at, venue_id, venue_name, city, district,
+             (id, section, note_type, title, subtitle, body_md, visited_at, venue_id, venue_name, city, district,
               cuisine_category, tags, score_x10, cost_cents, headcount, meal_id, cover_media_id,
               pinned, status, author_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 id,
                 section,
+                note_type,
                 title,
                 subtitle,
                 body_md,
@@ -1054,13 +1314,8 @@ pub fn create_journal_core(
             )?;
         }
 
-        if let Some(ref dish_ids) = input.dish_ids {
-            let mut seen = HashSet::new();
-            for (idx, did) in dish_ids.iter().take(40).enumerate() {
-                let clean = did.trim();
-                if clean.is_empty() || !seen.insert(clean.to_string()) {
-                    continue;
-                }
+        if let Some(ref dish_ids) = validated_dish_ids {
+            for (idx, clean) in dish_ids.iter().enumerate() {
                 let exists: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM dishes WHERE id = ?1)",
                     params![clean],
@@ -1162,6 +1417,13 @@ pub fn update_journal_core(
         .as_deref()
         .map(|s| normalize_section(Some(s)).to_string())
         .unwrap_or(existing.section);
+    let note_type = if section != "shouza" {
+        None
+    } else if let Some(ref provided) = input.note_type {
+        normalize_note_type(provided.as_deref())
+    } else {
+        existing.note_type
+    };
     let status = input
         .status
         .as_deref()
@@ -1268,6 +1530,10 @@ pub fn update_journal_core(
     };
     let pinned = i64::from(input.pinned.unwrap_or(existing.pinned));
     let media_replacement = resolve_media_entries(input);
+    let validated_dish_ids = match input.dish_ids {
+        Some(ref list) => Some(normalize_and_validate_dish_ids(list)?),
+        None => None,
+    };
     let now = now_sec();
 
     {
@@ -1319,14 +1585,9 @@ pub fn update_journal_core(
             }
         }
 
-        if let Some(ref dish_ids) = input.dish_ids {
+        if let Some(ref dish_ids) = validated_dish_ids {
             tx.execute("DELETE FROM journal_dishes WHERE journal_id = ?1", params![id])?;
-            let mut seen = HashSet::new();
-            for (idx, did) in dish_ids.iter().take(40).enumerate() {
-                let clean = did.trim();
-                if clean.is_empty() || !seen.insert(clean.to_string()) {
-                    continue;
-                }
+            for (idx, clean) in dish_ids.iter().enumerate() {
                 let exists: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM dishes WHERE id = ?1)",
                     params![clean],
@@ -1343,13 +1604,14 @@ pub fn update_journal_core(
 
         tx.execute(
             "UPDATE food_journals
-             SET section = ?1, title = ?2, subtitle = ?3, body_md = ?4, visited_at = ?5,
-                 venue_id = ?6, venue_name = ?7, city = ?8, district = ?9, cuisine_category = ?10,
-                 tags = ?11, score_x10 = ?12, cost_cents = ?13, headcount = ?14,
-                 cover_media_id = ?15, pinned = ?16, status = ?17, updated_at = ?18
-             WHERE id = ?19",
+             SET section = ?1, note_type = ?2, title = ?3, subtitle = ?4, body_md = ?5, visited_at = ?6,
+                 venue_id = ?7, venue_name = ?8, city = ?9, district = ?10, cuisine_category = ?11,
+                 tags = ?12, score_x10 = ?13, cost_cents = ?14, headcount = ?15,
+                 cover_media_id = ?16, pinned = ?17, status = ?18, updated_at = ?19
+             WHERE id = ?20",
             params![
                 section,
+                note_type,
                 title,
                 subtitle,
                 body_md,

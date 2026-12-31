@@ -462,6 +462,7 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
             city TEXT,
             district TEXT,
             cuisine_category TEXT,
+            note_type TEXT,
             tags TEXT DEFAULT '[]' NOT NULL,
             score_x10 INTEGER,
             cost_cents INTEGER,
@@ -577,6 +578,16 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
             [],
         )?;
     }
+
+    // v3 additive note_type for 尚膳司手札 (daily | recipe | practice | tip; NULL = unclassified)
+    let journal_cols = table_columns(conn, "food_journals")?;
+    if !journal_cols.contains("note_type") {
+        conn.execute("ALTER TABLE food_journals ADD COLUMN note_type TEXT", [])?;
+    }
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_journals_note_type ON food_journals (section, note_type)",
+        [],
+    )?;
 
     // v3 idempotent backfill: mirror existing dishes.image_path into dish_photos cover row
     conn.execute(

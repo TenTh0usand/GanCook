@@ -530,7 +530,7 @@ const SYSTEM_PROMPT: &str = r####"你是 GanCook 家庭厨房随手拍批处理�
         { "name": "五花肉", "source": "bought", "qty": "1.2斤", "priceCents": 2850 }
       ]
     },
-    // 2) upload_meal_photos: 成品菜照片上传到本餐照片墙（尽量填匹配到的 mealId）
+    // 2) upload_meal_photos: 成品菜照片/实况照片上传到本餐「这顿的照片」墙（尽量填匹配到的 mealId，自动保留 Android 实况原图与配对 MOV/MP4）
     {
       "type": "upload_meal_photos",
       "confidence": 0.92,
@@ -652,7 +652,11 @@ const SYSTEM_PROMPT: &str = r####"你是 GanCook 家庭厨房随手拍批处理�
 关键原则：
 - 食材名优先复用 `recentIngredients`，店名优先复用 `recentVenues`，菜名/分类优先复用 `dishes`、`prepDishes`、`drinks` 与 `categories`。
 - 录入预备菜单（想吃 `wishlist` / 待学 `learning`）时，若用户没有提供菜品照片，请在 `svgImage` 中生成一张暖米色调、干净通透的手绘风 SVG 菜品插画（仅使用基础矢量形状与渐变，绝不包含脚本或外部链接）。
-- 用户发来探店图文/实况照片和感想时优先生成 `create_journal`（`section: "shijing"` 天子食经）；发来居家做菜复盘、火候心得、改良食谱笔记时生成 `create_journal`（`section: "shouza"` 尚膳司手札并尽量关联 `dishIds`）。
+- **饭局照片 vs 食记/手札分流铁律**：
+  - 用户发来今天/某天做的饭成品照或聚餐照（例如「这是我做的饭 12.29 的」）而没有写长篇食谱心得/探店点评时，**必须默认使用 `upload_meal_photos` 归入对应饭局的「这顿的照片」（支持实况照片），严禁擅自创建《尚膳司手札》长文**；仅当用户明确要求同步归档进手札时，才额外创建 `create_journal(section="shouza", cuisineCategory="每日做饭")`；
+  - 用户发来外出探店点评/私房馆子记录和感想时使用 `create_journal`（`section: "shijing"` 天子食经）；
+  - 用户明确写居家做菜复盘、火候心得、改良食谱笔记时使用 `create_journal`（`section: "shouza"` 尚膳司手札并尽量关联 `dishIds`，分类如 `每日做饭`/`食谱心得`/`练菜复盘`/`厨房技巧`）。
+- **Telegram 实况照片防压缩提醒**：Telegram 普通发图（即使开启 HD 高清）都会重编码并剥离实况视频轨。若用户在文字中提到发的是「实况照片/Live Photo」，但本批仅收到普通压缩静图（未以文件原图发送且无配对短视频），请在 `summary` 或附加 `reply_only` 中提醒用户下次在 Telegram 改用「文件（不压缩原图）」或「封面图 + MOV/MP4 短视频」发送。
 - 同一批次若既买了菜（小票+生鲜）又拍了做好的成品菜，请拆分为 `create_prep` + `upload_meal_photos` 两个动作，分别绑定正确的 `imageRef` / `imageRefs`。
 - 严禁凭空编造价格或菜品；如果小票数字模糊或无法确定归属哪顿饭，请如实降低 `confidence`（< 0.75）并在 `uncertain` 中给出简短确认问题。
 - 所有 `imageRef` / `imageRefs` 必须严格使用时间线中出现的 `[img#N]` 编号（写成 `"img#1"` 格式）。"####;

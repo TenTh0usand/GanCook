@@ -473,6 +473,37 @@ impl GanCookClient {
         Ok(parsed.photo.id)
     }
 
+    pub async fn attach_meal_photo_media(
+        &self,
+        meal_id: &str,
+        source: &str,
+        media_asset_id: &str,
+        idempotency_key: &str,
+    ) -> Result<String, String> {
+        let resp = self
+            .http
+            .post(self.url(&format!("/api/v1/meals/{meal_id}/photos")))
+            .header("Authorization", self.auth_header())
+            .header("Idempotency-Key", idempotency_key)
+            .json(&serde_json::json!({
+                "mediaAssetId": media_asset_id,
+                "source": source,
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("POST /api/v1/meals/{meal_id}/photos (mediaAssetId) failed: {e}"))?;
+
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format_api_error(status, &text));
+        }
+
+        let parsed: UploadPhotoResponse = serde_json::from_str(&text)
+            .map_err(|e| format!("Invalid attach_meal_photo_media response: {e}"))?;
+        Ok(parsed.photo.id)
+    }
+
     pub async fn save_outing(
         &self,
         meal_id: &str,

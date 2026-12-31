@@ -41,12 +41,31 @@ This single response gives you:
 
 ---
 
+## Step 1.5: Intent Routing & Telegram Live Photo Rules (MUST FOLLOW)
+
+Before choosing a write tool or CLI subcommand, classify the user's intent cleanly:
+
+| User Intent | Primary Target | Required Action |
+| :--- | :--- | :--- |
+| Shares photos of a meal they cooked or ate (e.g. 「这是我做的饭 12.29 的」) | **Meal Photo Wall (`这顿的照片`)** | First locate/confirm the target `mealId` (`meals list --date` / `get_meal_detail`), then attach the photo via MCP `add_meal_photo` or CLI `gancook meals upload-photo` (optionally toggle cook duty if requested). **Do NOT create an unrequested 《尚膳司手札》 journal article.** If the user explicitly asks to also archive daily meal photos into 《尚膳司手札》, put that journal under category **`每日做饭`**. |
+| Explicitly asks to write cooking reflections, recipe notes, or practice takeaways | **《尚膳司手札》 (`section="shouza"`)** | Use `journals create --section shouza` (or MCP `create_journal`), link `dishIds`, and set an appropriate category (e.g. `每日做饭` / `食谱心得` / `练菜复盘` / `厨房技巧`). |
+| Shares restaurant/dining-out long-form review or exploration log | **《天子食经》 (`section="shijing"`)** | Use `journals create --section shijing` (or MCP `create_journal`) with `venue`, `city`, `category`, `scoreX10`, `cost`, `mediaIds`. |
+| Shares dish plating photos for a menu recipe | **Dish Gallery (`dish_photos`)** | Use `gancook dishes add-photo <dish_id> --file ...` or `--media-asset-id <id>`. |
+
+> **⚠️ CRITICAL — Telegram Live Photo Anti-Compression Rule**:
+> Telegram's regular photo picker (**even with HD / 高清 enabled**) re-encodes JPEGs and **permanently strips XMP metadata and embedded MP4 video tracks** from Xiaomi / Pixel / Samsung / Huawei / OPPO / vivo Motion Photos!
+> - **Android Motion Photo**: User **MUST** send as **File / 文件（不压缩原图）** in Telegram so the raw JPEG + trailing MP4 bytes survive intact.
+> - **iPhone / Any Phone Paired Live Photo**: User **MUST** send the cover image **together with** its `.mov` / `.mp4` short clip.
+> - **Agent check**: If the user says they sent a Live Photo / 实况照片, but the received file is a single compressed static JPEG (uploading to `POST /api/v1/media` yields `kind: "image"` with no `liveVideoPath`), **proactively notify the user** that Telegram photo compression stripped the live video track and ask them to resend via **「文件 / 原图不压缩」** or **「封面图 + MOV/MP4 短视频」**.
+
+---
+
 ## Workflow A2: Manage Prep Menu (`预备菜单` · Agent Full CRUD Authority)
 
 Your personal token (`recorder` / `manager` preset) includes **`write:prep_menu`**, giving you **full create, read, update, and delete authority** over prep-menu dishes (`menuStage = "prep"`, `prepKind = "wishlist" | "learning"`). Only an interactive admin session can promote a prep dish to the formal menu (`POST /api/v1/dishes/{id}/promote`); never attempt to overwrite `menuStage` to `"formal"`.
 
 **Illustration / Hand-drawn SVG rule (REQUIRED when no real photo is provided):**
-- Whenever creating or updating a prep dish without a real dish photo, you **MUST** provide a visual cover: either upload a generated dish illustration, or craft a clean, warm-toned minimalist hand-drawn **SVG** (`svgContent` in MCP or `--svg` / `.svg` file in CLI, viewBox `0 0 320 240`, warm cream/terracotta/amber palette, **no `<script>`, no `on*=` handlers, no `<foreignObject>`, no external URLs**).
+- Whenever creating or updating a prep dish without a real dish photo, you **MUST** provide a visual cover: either upload a generated dish illustration, or craft a clean, warm-toned minimalist hand-drawn **SVG** (`svgContent` in MCP or `--image ./dish.svg` in CLI, viewBox `0 0 320 240`, warm cream/terracotta/amber palette, **no `<script>`, no `on*=` handlers, no `<foreignObject>`, no external URLs**).
 
 1. **List prep dishes**:
    ```bash
@@ -61,13 +80,14 @@ Your personal token (`recorder` / `manager` preset) includes **`write:prep_menu`
      --category main \
      --description "口蘑煎香加淡奶油与黑松露酱收汁" \
      --recipe-md "1. 意面煮8分钟\n2. 煸炒口蘑与蒜片\n3. 加入奶油与黑松露酱拌匀" \
-     --svg ./truffle_pasta.svg \
+     --image ./truffle_pasta.svg \
      --json \
      --idempotency-key "prep-dish-truffle-pasta"
    ```
-3. **Add extra gallery photos to any dish (multi-photo support)**:
+3. **Add extra gallery photos to any dish (multi-photo support, static or Live Photo)**:
    ```bash
-   gancook dishes add-photo <dish_id> ./plating.jpg --set-cover --json
+   gancook dishes add-photo <dish_id> --file ./plating.jpg --is-cover --json
+   gancook dishes add-photo <dish_id> --media-asset-id <media_id> --json
    ```
 4. **Delete a prep dish** (allowed for any prep dish with `write:prep_menu`):
    ```bash
@@ -89,20 +109,21 @@ gancook drinks order <drink_id> --temp 少冰 --sugar 半糖 --note "加燕麦�
 
 ---
 
-## Workflow E: Live Photos (`实况照片`) & Dual-Section Journals (`天子食经` / `尚膳司手札`)
+## Workflow E: Universal Live Photos (`实况照片`) & Dual-Section Journals (`天子食经` / `尚膳司手札`)
 
-GanCook supports two long-form culinary journal sections sharing one unified framework:
+Universal Live Photo assets (`POST /api/v1/media`) can be attached to **Meal Photo Walls (`这顿的照片`)**, **Dish Galleries**, and **Food Journals (`天子食经` / `尚膳司手札`)**:
 - **`shijing`（天子食经）**：外出探店、私房馆子与餐厅食记（支持同一店铺多次探访沉淀 `sameVenueHistory`、城市/菜系/评分/人均与多图/实况照片）。
-- **`shouza`（尚膳司手札）**：居家做菜笔记、研发实验与食谱心得（支持长文 Markdown、过程实拍/实况照片及关联菜谱 `dishIds`）。
+- **`shouza`（尚膳司手札）**：居家做菜笔记、研发实验与食谱心得（支持长文 Markdown、过程实拍/实况照片及关联菜谱 `dishIds`；分类如 `每日做饭`、`食谱心得`、`练菜复盘`、`厨房技巧`）。
 
 1. **Upload static or Live Photo to the universal media base** (`POST /api/v1/media`):
-   - **Android Motion Photo** (Pixel/Xiaomi/Samsung raw JPEG): pass `--image` alone; GanCook splits the cover WebP + embedded MP4 automatically in pure Rust (zero FFmpeg).
-   - **iPhone / Paired Live Photo**: pass `--image` + `--video` (`.mov` / `.mp4`).
+   - **Android Motion Photo** (Xiaomi / Pixel / Samsung / Huawei / OPPO / vivo raw JPEG sent as File): pass the positional `<IMAGE_PATH>` alone; GanCook splits the cover WebP + clean MP4 automatically in pure Rust (zero FFmpeg).
+   - **iPhone / Paired Live Photo**: pass `<IMAGE_PATH>` + `--video <VIDEO_PATH>` (`.mov` / `.mp4`).
    ```bash
-   gancook media upload --image ./cover.jpg --video ./live.mov --json \
+   gancook media upload ./cover.jpg --video ./live.mov --json \
      --idempotency-key "media-20261229-01"
    ```
-2. **Create a journal entry referencing uploaded `mediaId`(s)**:
+   Then attach the returned `media.id` to a meal (`gancook meals upload-photo <meal_id> --media-asset-id <media_id>` or MCP `add_meal_photo`), dish gallery, or journal.
+2. **Create a journal entry referencing uploaded `mediaId`(s)** (only when creating a genuine dining chronicle or cooking note):
    ```bash
    gancook journals create \
      --section shijing \
@@ -111,17 +132,17 @@ GanCook supports two long-form culinary journal sections sharing one unified fra
      --city "深圳" \
      --category "火锅" \
      --score-x10 48 \
-     --cost 268.00 \
-     --headcount 3 \
-     --media-ids "<media_id_1>,<media_id_2>" \
-     --body-md "匙柄和吊龙都很嫩，沙茶酱微甜不腻。" \
+     --media-id "<media_id_1>" \
+     --media-id "<media_id_2>" \
+     --body "匙柄和吊龙都很嫩，沙茶酱微甜不腻。" \
      --json \
      --idempotency-key "journal-20261229-01"
    ```
-   For home cooking notes (`--section shouza`), also pass `--dish-ids "<dish_id_1>,<dish_id_2>"` to link dishes.
+   For home cooking notes (`--section shouza`), also pass repeatable `--dish-id "<dish_id>"` to link dishes (and `--body @./note.md` for long Markdown).
 3. **Query journals with multi-dimensional filters & facets**:
    ```bash
-   gancook journals list --section shijing --city "深圳" --min-score 4.5 --json
+   gancook journals list --section shijing --city "深圳" --json
+   gancook journals list --section shouza --category "每日做饭" --json
    ```
 
 ---
@@ -223,13 +244,29 @@ When the user provides a grocery receipt photo, shopping list, or prep summary:
        --json \
        --idempotency-key "meal-20261228-dinner"
      ```
-2. **Upload photos safely** (server handles WebP conversion & thumbnail generation automatically):
+2. **Upload photos or Live Photos safely** (server handles WebP conversion, thumbnail generation, Android Motion Photo auto-split, and paired MOV/MP4 Live Photos automatically):
    ```bash
+   # Static photo or raw Android Motion Photo JPEG
    gancook meals upload-photo <meal_id> ./dish_photo.jpg \
      --source meal \
      --json \
      --idempotency-key "photo-<meal_id>-01"
+
+   # Paired iPhone / universal Live Photo (cover + MOV/MP4)
+   gancook meals upload-photo <meal_id> ./cover.jpg \
+     --video ./live.mov \
+     --source meal \
+     --json \
+     --idempotency-key "photo-<meal_id>-02"
+
+   # Reuse an existing universal media asset ID from `gancook media upload`
+   gancook meals upload-photo <meal_id> \
+     --media-asset-id <media_id> \
+     --source meal \
+     --json \
+     --idempotency-key "photo-<meal_id>-03"
    ```
+   *(Via MCP, call `add_meal_photo` with `mealId` + `mediaAssetId` or `imageBase64`, and verify existing meal photos with `get_meal_detail`.)*
    Use `--source review` only when attaching photos specifically to a review (max 6 review photos per member per meal; max 60 total photos per meal).
 3. **Toggle dish orders** (only while meal `status == "ordering"` and before deadline):
    ```bash

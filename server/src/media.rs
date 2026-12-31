@@ -349,9 +349,11 @@ pub fn validate_live_video_bytes(input: &[u8]) -> AppResult<(&'static str, &'sta
     ))
 }
 
-/// Pure-Rust, zero-FFmpeg Android Motion Photo extractor (Xiaomi / Pixel / Samsung).
-/// Detects embedded MP4 inside JPEG via XMP (`GCamera:MicroVideoOffset` or
-/// `Item:Semantic="MotionPhoto"` + `Item:Length`), or fallback ISO BMFF `ftyp` after JPEG EOI.
+/// Pure-Rust, zero-FFmpeg Android Motion Photo extractor (Xiaomi / Pixel / Samsung / Huawei / OPPO / vivo).
+/// Detects embedded MP4 inside JPEG via:
+/// 1) XMP (`GCamera:MicroVideoOffset` or per-item `<Container:Item>` / `<rdf:li>` with `Semantic="MotionPhoto"` or `video/` MIME + `Length`),
+/// 2) Fallback scan after primary JPEG EOI (`FF D9`) for any valid ISO BMFF `[size 12..=64][ftyp][video brand]`
+///    (handles Samsung `MotionPhoto_Data` + `SEFT` trailer, Huawei `LIVE_`/`hwlive` trailer, Ultra HDR GainMap, and vendor padding).
 pub fn try_extract_android_motion_photo(input: &[u8]) -> Option<ExtractedMotionPhoto> {
     if input.len() < 128 || input.len() > MAX_MOTION_PHOTO_BYTES {
         return None;
@@ -360,6 +362,8 @@ pub fn try_extract_android_motion_photo(input: &[u8]) -> Option<ExtractedMotionP
     if &input[0..2] != b"\xFF\xD8" {
         return None;
     }
+
+    let primary_jpeg_end = find_primary_jpeg_end(input);
 
     // Strategy 1: Parse XMP header for MicroVideoOffset or MotionPhoto Container Item Length
     let mut candidate_starts: Vec<usize> = Vec::new();
@@ -371,9 +375,9 @@ pub fn try_extract_android_motion_photo(input: &[u8]) -> Option<ExtractedMotionP
             candidate_starts.push(input.len() - offset);
         }
     }
-    if let Some(length) = extract_motion_photo_item_length(&head_lossy) {
-        if length > 12 && length < input.len() {
-            let start = input.len() - length;
+    for offset in extract_motion_photo_item_offsets(&head_lossy) {
+        if offset > 12 && offset < input.len() {
+            let start = input.len() - offset;
             if !candidate_starts.contains(&start) {
                 candidate_starts.push(start);
             }
@@ -382,13 +386,16 @@ pub fn try_extract_android_motion_photo(input: &[u8]) -> Option<ExtractedMotionP
 
     for start in candidate_starts {
         if start >= 64 && start + 12 <= input.len() && &input[start + 4..start + 8] == b"ftyp" {
-            let video_slice = &input[start..];
-            if let Ok((ext, mime)) = validate_live_video_bytes(video_slice) {
-                let still_slice = &input[..start];
-                if still_slice.len() >= 32 {
+            let tail = &input[start..];
+            if let Ok((ext, mime)) = validate_live_video_bytes(tail) {
+                let mp4_len = measure_iso_bmff_chain(tail).unwrap_or(tail.len());
+                let still_end = primary_jpeg_end
+                    .filter(|&e| e >= 32 && e <= start)
+                    .unwrap_or(start);
+                if still_end >= 32 {
                     return Some(ExtractedMotionPhoto {
-                        still_bytes: still_slice.to_vec(),
-                        video_bytes: video_slice.to_vec(),
+                        still_bytes: input[..still_end].to_vec(),
+                        video_bytes: tail[..mp4_len].to_vec(),
                         video_ext: ext,
                         video_mime: mime,
                     });
@@ -397,20 +404,30 @@ pub fn try_extract_android_motion_photo(input: &[u8]) -> Option<ExtractedMotionP
         }
     }
 
-    // Strategy 2: Fallback scan for `\xFF\xD9` followed by `[size][ftyp]`
-    let mut pos = 2usize;
-    while pos + 14 <= input.len() {
-        if input[pos] == 0xFF && input[pos + 1] == 0xD9 {
-            let mp4_start = pos + 2;
-            if mp4_start + 12 <= input.len() && &input[mp4_start + 4..mp4_start + 8] == b"ftyp" {
-                let video_slice = &input[mp4_start..];
-                if let Ok((ext, mime)) = validate_live_video_bytes(video_slice) {
-                    return Some(ExtractedMotionPhoto {
-                        still_bytes: input[..mp4_start].to_vec(),
-                        video_bytes: video_slice.to_vec(),
-                        video_ext: ext,
-                        video_mime: mime,
-                    });
+    // Strategy 2: Fallback scan after primary JPEG EOI (`FF D9`) for valid ISO BMFF `[size 12..=64][ftyp][video brand]`.
+    // Skips Ultra HDR GainMap, Samsung `MotionPhoto_Data`, Huawei/vivo/OPPO padding, and trims trailing trailers (`SEFT`, `LIVE_`).
+    let scan_start = primary_jpeg_end?;
+    if scan_start < 32 || scan_start + 12 > input.len() {
+        return None;
+    }
+
+    let mut pos = scan_start;
+    while pos + 12 <= input.len() {
+        if &input[pos + 4..pos + 8] == b"ftyp" {
+            let box_size =
+                u32::from_be_bytes([input[pos], input[pos + 1], input[pos + 2], input[pos + 3]])
+                    as usize;
+            if (12..=64).contains(&box_size) && pos + box_size <= input.len() {
+                let tail = &input[pos..];
+                if let Ok((ext, mime)) = validate_live_video_bytes(tail) {
+                    if let Some(mp4_len) = measure_iso_bmff_chain(tail) {
+                        return Some(ExtractedMotionPhoto {
+                            still_bytes: input[..scan_start].to_vec(),
+                            video_bytes: tail[..mp4_len].to_vec(),
+                            video_ext: ext,
+                            video_mime: mime,
+                        });
+                    }
                 }
             }
         }
@@ -418,6 +435,189 @@ pub fn try_extract_android_motion_photo(input: &[u8]) -> Option<ExtractedMotionP
     }
 
     None
+}
+
+/// Find the byte offset immediately after the primary JPEG's EOI (`FF D9`), properly skipping
+/// segment payloads (including EXIF APP1 embedded thumbnails) until SOS (`FF DA`).
+fn find_primary_jpeg_end(input: &[u8]) -> Option<usize> {
+    if input.len() < 4 || &input[0..2] != b"\xFF\xD8" {
+        return None;
+    }
+    let mut pos = 2usize;
+    let mut saw_sos = false;
+
+    while pos + 1 < input.len() {
+        if input[pos] != 0xFF {
+            // Unexpected non-marker before SOS; fall back to raw EOI scan
+            break;
+        }
+        while pos < input.len() && input[pos] == 0xFF {
+            pos += 1;
+        }
+        if pos >= input.len() {
+            return None;
+        }
+        let marker = input[pos];
+        pos += 1;
+
+        if marker == 0xD9 {
+            return Some(pos);
+        }
+        if marker == 0x00 || (0xD0..=0xD8).contains(&marker) || marker == 0x01 {
+            continue;
+        }
+        if marker == 0xDA {
+            // Start of Scan: skip SOS header then scan entropy-coded data until unescaped FF D9
+            if pos + 2 > input.len() {
+                return None;
+            }
+            let sos_len = u16::from_be_bytes([input[pos], input[pos + 1]]) as usize;
+            if sos_len < 2 || pos + sos_len > input.len() {
+                return None;
+            }
+            pos += sos_len;
+            saw_sos = true;
+            break;
+        }
+        // Standard variable-length segment (APP0..APP15, DQT, DHT, SOF*, COM, etc.)
+        if pos + 2 > input.len() {
+            return None;
+        }
+        let seg_len = u16::from_be_bytes([input[pos], input[pos + 1]]) as usize;
+        if seg_len < 2 || pos + seg_len > input.len() {
+            break;
+        }
+        pos += seg_len;
+    }
+
+    if saw_sos {
+        while pos + 1 < input.len() {
+            if input[pos] == 0xFF {
+                let next = input[pos + 1];
+                if next == 0xD9 {
+                    return Some(pos + 2);
+                }
+                if next == 0x00 || (0xD0..=0xD7).contains(&next) {
+                    pos += 2;
+                    continue;
+                }
+                if next == 0xFF {
+                    pos += 1;
+                    continue;
+                }
+                // Progressive JPEG may have multiple SOS / DHT / DRI segments inside scan stream
+                if matches!(next, 0xC4 | 0xDA | 0xDB | 0xDD | 0xFE) || (0xE0..=0xEF).contains(&next)
+                {
+                    if pos + 4 <= input.len() {
+                        let seg_len =
+                            u16::from_be_bytes([input[pos + 2], input[pos + 3]]) as usize;
+                        if seg_len >= 2 && pos + 2 + seg_len <= input.len() {
+                            pos += 2 + seg_len;
+                            continue;
+                        }
+                    }
+                }
+            }
+            pos += 1;
+        }
+    }
+
+    // Fallback for minimal/synthetic JPEGs without standard marker structure
+    let mut scan = 2usize;
+    while scan + 1 < input.len() {
+        if input[scan] == 0xFF && input[scan + 1] == 0xD9 {
+            return Some(scan + 2);
+        }
+        scan += 1;
+    }
+    None
+}
+
+fn is_known_mp4_top_box(box_type: &[u8]) -> bool {
+    matches!(
+        box_type,
+        b"ftyp"
+            | b"moov"
+            | b"mdat"
+            | b"free"
+            | b"skip"
+            | b"wide"
+            | b"meta"
+            | b"uuid"
+            | b"pdin"
+            | b"moof"
+            | b"mfra"
+            | b"styp"
+            | b"sidx"
+            | b"ssix"
+            | b"prft"
+            | b"meco"
+            | b"udta"
+            | b"edts"
+            | b"emsg"
+    )
+}
+
+/// Walk consecutive top-level ISO BMFF boxes starting at `slice[0]` (`ftyp`) and return the exact
+/// clean MP4 byte length, automatically trimming vendor footers such as Samsung `SEFT` or Huawei `LIVE_`.
+fn measure_iso_bmff_chain(slice: &[u8]) -> Option<usize> {
+    if slice.len() < 12 || &slice[4..8] != b"ftyp" {
+        return None;
+    }
+    let mut offset = 0usize;
+    let mut box_count = 0usize;
+
+    while offset + 8 <= slice.len() {
+        let size32 = u32::from_be_bytes([
+            slice[offset],
+            slice[offset + 1],
+            slice[offset + 2],
+            slice[offset + 3],
+        ]) as u64;
+        let btype = &slice[offset + 4..offset + 8];
+        if !is_known_mp4_top_box(btype) {
+            break;
+        }
+        let remaining = (slice.len() - offset) as u64;
+        let box_len: u64 = if size32 == 1 {
+            if offset + 16 > slice.len() {
+                break;
+            }
+            let ext_size = u64::from_be_bytes([
+                slice[offset + 8],
+                slice[offset + 9],
+                slice[offset + 10],
+                slice[offset + 11],
+                slice[offset + 12],
+                slice[offset + 13],
+                slice[offset + 14],
+                slice[offset + 15],
+            ]);
+            if ext_size < 16 || ext_size > remaining {
+                break;
+            }
+            ext_size
+        } else if size32 == 0 {
+            remaining
+        } else {
+            if size32 < 8 || size32 > remaining {
+                break;
+            }
+            size32
+        };
+
+        offset += box_len as usize;
+        box_count += 1;
+        if size32 == 0 {
+            break;
+        }
+    }
+
+    if box_count > 0 && offset >= 12 {
+        Some(offset)
+    } else {
+        None
+    }
 }
 
 fn extract_xmp_uint(xmp: &str, key: &str) -> Option<usize> {
@@ -447,21 +647,192 @@ fn extract_xmp_uint(xmp: &str, key: &str) -> Option<usize> {
     None
 }
 
-fn extract_motion_photo_item_length(xmp: &str) -> Option<usize> {
-    // Scan around `Semantic="MotionPhoto"` for sibling `Item:Length="N"`
-    let marker = "MotionPhoto";
-    let mut from = 0;
-    while let Some(rel) = xmp[from..].find(marker) {
-        let abs = from + rel;
-        let win_start = abs.saturating_sub(240);
-        let win_end = (abs + 320).min(xmp.len());
-        let window = &xmp[win_start..win_end];
-        if window.contains("Semantic") && window.contains("Length") {
-            if let Some(len) = extract_xmp_uint(window, "Length") {
-                return Some(len);
+fn node_matches_motion_video(node: &str) -> bool {
+    let lower = node.to_ascii_lowercase();
+    lower.contains("semantic=\"motionphoto\"")
+        || lower.contains("semantic='motionphoto'")
+        || lower.contains("semantic>motionphoto<")
+        || lower.contains("mime=\"video/mp4\"")
+        || lower.contains("mime='video/mp4'")
+        || lower.contains("mime>video/mp4<")
+        || lower.contains("mime=\"video/quicktime\"")
+        || lower.contains("mime='video/quicktime'")
+        || lower.contains("mime>video/quicktime<")
+}
+
+fn push_node_offsets(node: &str, out: &mut Vec<usize>) {
+    if !node_matches_motion_video(node) {
+        return;
+    }
+    if let Some(len) = extract_xmp_uint(node, "Length") {
+        if !out.contains(&len) {
+            out.push(len);
+        }
+        if let Some(pad) = extract_xmp_uint(node, "Padding") {
+            let sum = len.saturating_add(pad);
+            if !out.contains(&sum) {
+                out.push(sum);
             }
         }
-        from = abs + marker.len();
     }
-    None
+}
+
+/// Extract motion-video `Length` strictly within individual `<Container:Item .../>` or `<rdf:li>...</rdf:li>`
+/// nodes so preceding Ultra HDR `GainMap` items never pollute the `Length` value.
+fn extract_motion_photo_item_offsets(xmp: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+
+    // 1) Parse individual <rdf:li ...>...</rdf:li> blocks
+    let mut from = 0usize;
+    while let Some(rel) = xmp[from..].find("<rdf:li") {
+        let start = from + rel;
+        if let Some(end_rel) = xmp[start..].find("</rdf:li>") {
+            let end = start + end_rel + "</rdf:li>".len();
+            push_node_offsets(&xmp[start..end], &mut out);
+            from = end;
+        } else {
+            break;
+        }
+    }
+
+    // 2) Also parse standalone <Container:Item .../> or <Item .../> tags (outside or inside rdf:li)
+    for tag in ["<Container:Item", "<Item"] {
+        let mut cur = 0usize;
+        while let Some(rel) = xmp[cur..].find(tag) {
+            let start = cur + rel;
+            let after_tag = start + tag.len();
+            // Ensure tag boundary (whitespace or >)
+            if xmp[after_tag..]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace() && c != '>' && c != '/')
+            {
+                cur = after_tag;
+                continue;
+            }
+            if let Some(close_rel) = xmp[start..].find('>') {
+                let end = start + close_rel + 1;
+                push_node_offsets(&xmp[start..end], &mut out);
+                cur = end;
+            } else {
+                break;
+            }
+        }
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageFormat, Rgb, RgbImage};
+
+    fn synth_jpeg() -> Vec<u8> {
+        let mut img = RgbImage::new(16, 12);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = Rgb([(x * 15) as u8, (y * 20) as u8, 120]);
+        }
+        let mut buf = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut buf, ImageFormat::Jpeg)
+            .unwrap();
+        buf.into_inner()
+    }
+
+    fn synth_mp4(total_len: usize) -> Vec<u8> {
+        assert!(total_len >= 40);
+        let mut out = Vec::with_capacity(total_len);
+        // ftyp box (20B)
+        out.extend_from_slice(&20u32.to_be_bytes());
+        out.extend_from_slice(b"ftyp");
+        out.extend_from_slice(b"mp42");
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(b"isom");
+        // moov box (12B)
+        out.extend_from_slice(&12u32.to_be_bytes());
+        out.extend_from_slice(b"moov");
+        out.extend_from_slice(&[0u8; 4]);
+        // mdat box filling remainder
+        let mdat_len = (total_len - 32) as u32;
+        out.extend_from_slice(&mdat_len.to_be_bytes());
+        out.extend_from_slice(b"mdat");
+        out.resize(total_len, 0xAB);
+        out
+    }
+
+    fn inject_xmp_app1(jpg: &[u8], xmp_xml: &str) -> Vec<u8> {
+        assert_eq!(&jpg[0..2], &[0xFF, 0xD8]);
+        let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+        payload.extend_from_slice(xmp_xml.as_bytes());
+        let seg_len = (payload.len() + 2) as u16;
+        let mut out = Vec::new();
+        out.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1]);
+        out.extend_from_slice(&seg_len.to_be_bytes());
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&jpg[2..]);
+        out
+    }
+
+    #[test]
+    fn extracts_ultra_hdr_gainmap_motion_photo_without_confusing_gainmap_length() {
+        let primary = synth_jpeg();
+        let gainmap = synth_jpeg();
+        let mp4 = synth_mp4(512);
+        let xmp = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/">
+              <Container:Directory><rdf:Seq>
+                <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/></rdf:li>
+                <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="GainMap" Item:Length="{}" Item:Padding="0"/></rdf:li>
+                <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="{}" Item:Padding="0"/></rdf:li>
+              </rdf:Seq></Container:Directory>
+            </rdf:Description></rdf:RDF></x:xmpmeta>"#,
+            gainmap.len(),
+            mp4.len()
+        );
+        let mut blob = inject_xmp_app1(&primary, &xmp);
+        blob.extend_from_slice(&gainmap);
+        blob.extend_from_slice(&mp4);
+
+        let extracted = try_extract_android_motion_photo(&blob).expect("Ultra HDR MotionPhoto extracted");
+        assert_eq!(extracted.video_bytes, mp4);
+        assert_eq!(extracted.video_ext, "mp4");
+        assert!(decode_image_bytes(&extracted.still_bytes).is_ok());
+    }
+
+    #[test]
+    fn extracts_samsung_motionphoto_data_and_trims_seft_trailer() {
+        let primary = synth_jpeg();
+        let mp4 = synth_mp4(640);
+        let mut blob = primary.clone();
+        blob.extend_from_slice(b"MotionPhoto_Data");
+        blob.extend_from_slice(&mp4);
+        blob.extend_from_slice(b"\x01\x00\x00\x00SamsungSEFDataSEFT");
+
+        let extracted = try_extract_android_motion_photo(&blob).expect("Samsung MotionPhoto extracted");
+        assert_eq!(extracted.still_bytes, primary);
+        assert_eq!(extracted.video_bytes, mp4, "SEFT trailer must be stripped cleanly");
+        assert_eq!(extracted.video_mime, "video/mp4");
+    }
+
+    #[test]
+    fn extracts_huawei_live_photo_with_padding_and_trims_live_trailer() {
+        let primary = synth_jpeg();
+        let mp4 = synth_mp4(480);
+        let mut blob = primary.clone();
+        blob.extend_from_slice(&[0u8; 24]); // vendor alignment padding between EOI and ftyp
+        blob.extend_from_slice(&mp4);
+        blob.extend_from_slice(b"LIVE_00000480\x00\x00\x00hwlive_footer_bytes");
+
+        let extracted = try_extract_android_motion_photo(&blob).expect("Huawei Live Photo extracted");
+        assert_eq!(extracted.still_bytes, primary);
+        assert_eq!(extracted.video_bytes, mp4, "Huawei LIVE_ trailer must be stripped cleanly");
+    }
+
+    #[test]
+    fn returns_none_for_plain_static_jpeg() {
+        let primary = synth_jpeg();
+        assert!(try_extract_android_motion_photo(&primary).is_none());
+    }
 }

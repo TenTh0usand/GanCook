@@ -8,6 +8,9 @@ export type PrepSource = 'bought' | 'fridge' | 'other';
 export type MenuStage = 'formal' | 'prep';
 export type PrepKind = 'wishlist' | 'learning' | 'learned';
 export type JournalSection = 'shijing' | 'shouza';
+export type JournalNoteType = 'daily' | 'recipe' | 'practice' | 'tip';
+export type JournalNoteGroup = JournalNoteType | 'unclassified';
+export type JournalNoteQuick = 'all' | 'daily' | 'insights';
 export type DrinkOrderStatus = 'ordered' | 'making' | 'done' | 'cancelled';
 export type ReviewMode = 'simple' | 'sci';
 export type FlavorDimKey =
@@ -98,6 +101,11 @@ export interface MealPhotoItem {
   source: 'meal' | 'review';
   path: string;
   thumbPath: string;
+  kind?: 'image' | 'live_photo';
+  mediaAssetId?: string | null;
+  liveVideoPath?: string | null;
+  liveVideoMime?: string | null;
+  liveDurationMs?: number | null;
   width: number | null;
   height: number | null;
   createdAt: number;
@@ -309,6 +317,7 @@ export interface JournalDishRef {
 export interface JournalSummary {
   id: string;
   section: JournalSection;
+  noteType?: JournalNoteType | null;
   title: string;
   subtitle: string | null;
   excerpt: string;
@@ -365,11 +374,28 @@ export interface YearFacet {
   count: number;
 }
 
+export interface DishFacet {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface NoteTypeCounts {
+  daily: number;
+  recipe: number;
+  practice: number;
+  tip: number;
+  unclassified: number;
+}
+
 export interface JournalFacets {
   cities: FacetCount[];
   categories: FacetCount[];
   venues: VenueFacet[];
   years: YearFacet[];
+  tags?: FacetCount[];
+  dishes?: DishFacet[];
+  noteTypeCounts?: NoteTypeCounts;
 }
 
 export interface ListJournalsResponse {

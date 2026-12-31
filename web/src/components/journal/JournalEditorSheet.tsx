@@ -9,6 +9,7 @@ import {
   useToast,
 } from '@/components/ui';
 import { useI18n } from '@/i18n';
+import { NoteTypeSelect, noteGroup, type NoteType } from '@/kit/notes';
 import { ApiError, api } from '@/lib/api';
 import { compressImage } from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
@@ -18,6 +19,47 @@ import type {
   JournalSection,
   MediaAsset,
 } from '@/lib/types';
+
+export const MAX_JOURNAL_DISHES = 50;
+
+function isUnsupportedJournalStill(file: File): boolean {
+  const type = file.type.toLowerCase();
+  const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() ?? '' : '';
+  return (
+    /^(heic|heif|avif)$/.test(ext) ||
+    type === 'image/heic' ||
+    type === 'image/heif' ||
+    type === 'image/avif'
+  );
+}
+
+async function tryTranscodeStillToJpeg(file: File): Promise<File | null> {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((res) => resolve(res), 'image/jpeg', 0.92),
+      );
+      if (!blob || !blob.size) return null;
+      const base = file.name.replace(/\.[^.]+$/, '') || 'photo';
+      return new File([blob], `${base}.jpg`, {
+        type: 'image/jpeg',
+        lastModified: file.lastModified || Date.now(),
+      });
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+}
 
 export interface JournalEditorSheetProps {
   open: boolean;
@@ -63,6 +105,7 @@ export function JournalEditorSheet({
   const [bodyMd, setBodyMd] = useState('');
   const [selectedDishIds, setSelectedDishIds] = useState<string[]>([]);
   const [dishSearch, setDishSearch] = useState('');
+  const [noteType, setNoteType] = useState<NoteType | null>(null);
   const [attachedMedia, setAttachedMedia] = useState<AttachedMedia[]>([]);
 
   // Native file input refs driven by keyboard-focusable >=44px <button type="button"> triggers
@@ -97,6 +140,8 @@ export function JournalEditorSheet({
       setTags(j.tags.join(' '));
       setBodyMd(j.bodyMd);
       setSelectedDishIds(editingDetail.dishes.map((d) => d.id));
+      const existingGroup = noteGroup(j.noteType);
+      setNoteType(existingGroup === 'unclassified' ? null : existingGroup);
       setAttachedMedia(
         editingDetail.media.map((m) => ({
           mediaId: m.mediaId,
@@ -117,6 +162,7 @@ export function JournalEditorSheet({
       setTags('');
       setBodyMd('');
       setSelectedDishIds([]);
+      setNoteType(null);
       setAttachedMedia([]);
     }
     setDishSearch('');
@@ -131,8 +177,21 @@ export function JournalEditorSheet({
   const handleUploadMedia = async (coverFile: File, videoFile: File | null) => {
     setUploadingMedia(true);
     try {
+      let sourceCover = coverFile;
+      if (isUnsupportedJournalStill(coverFile)) {
+        const transcoded = await tryTranscodeStillToJpeg(coverFile);
+        if (!transcoded) {
+          toast.error(
+            locale === 'en'
+              ? 'HEIC/HEIF originals are not supported directly. Please convert to JPG or PNG first.'
+              : '暂不支持直接上传 HEIC/HEIF 原图，请先转为 JPG/PNG 后再配对 MOV/MP4 上传。',
+          );
+          return;
+        }
+        sourceCover = transcoded;
+      }
       // compressImage automatically preserves Android Motion Photos & SVGs untouched
-      const preparedCover = await compressImage(coverFile, {
+      const preparedCover = await compressImage(sourceCover, {
         maxSide: 2048,
         preset: 'photo',
       });
@@ -170,9 +229,18 @@ export function JournalEditorSheet({
   };
 
   const toggleDishId = (id: string) => {
-    setSelectedDishIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setSelectedDishIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= MAX_JOURNAL_DISHES) {
+        toast.error(
+          locale === 'en'
+            ? `At most ${MAX_JOURNAL_DISHES} dishes can be linked`
+            : `最多关联 ${MAX_JOURNAL_DISHES} 道菜品`,
+        );
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   const filteredDishes = useMemo(() => {
@@ -191,6 +259,18 @@ export function JournalEditorSheet({
     const cleanTitle = title.trim();
     if (!cleanTitle) {
       toast.error(locale === 'en' ? 'Please enter a title' : '请填写标题');
+      return;
+    }
+    if (!isDining && !isEdit && !noteType) {
+      toast.error(locale === 'en' ? 'Please choose a note type' : '请选择手札类型');
+      return;
+    }
+    if (!isDining && selectedDishIds.length > MAX_JOURNAL_DISHES) {
+      toast.error(
+        locale === 'en'
+          ? `At most ${MAX_JOURNAL_DISHES} dishes can be linked`
+          : `最多关联 ${MAX_JOURNAL_DISHES} 道菜品`,
+      );
       return;
     }
 
@@ -213,6 +293,7 @@ export function JournalEditorSheet({
 
     const payload = {
       section: activeSection,
+      ...(isDining ? {} : { noteType }),
       title: cleanTitle,
       subtitle: subtitle.trim() || null,
       bodyMd: bodyMd.trim() || cleanTitle,
@@ -470,6 +551,17 @@ export function JournalEditorSheet({
           </>
         )}
 
+        {!isDining && (
+          <div data-journal-note-type="true">
+            <NoteTypeSelect
+              value={noteType}
+              onChange={setNoteType}
+              required={!isEdit}
+              disabled={busy}
+            />
+          </div>
+        )}
+
         {!isDining && availableDishes.length > 0 && (
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
@@ -478,14 +570,29 @@ export function JournalEditorSheet({
                   ? 'Linked dishes (optional)'
                   : '关联菜谱（选填，可多选）'}
               </FieldLabel>
-              {selectedDishIds.length > 0 && (
-                <span className="text-[12px] font-medium text-brand-text tabular-nums">
-                  {locale === 'en'
-                    ? `${selectedDishIds.length} selected`
-                    : `已选 ${selectedDishIds.length} 道`}
-                </span>
-              )}
+              <span
+                data-journal-dish-count="true"
+                className={cn(
+                  'text-[12px] font-medium tabular-nums',
+                  selectedDishIds.length >= MAX_JOURNAL_DISHES
+                    ? 'text-danger'
+                    : selectedDishIds.length > 0
+                      ? 'text-brand-text'
+                      : 'text-ink-muted',
+                )}
+              >
+                {locale === 'en'
+                  ? `${selectedDishIds.length} / ${MAX_JOURNAL_DISHES} selected`
+                  : `已选 ${selectedDishIds.length} / ${MAX_JOURNAL_DISHES} 道`}
+              </span>
             </div>
+            {selectedDishIds.length >= MAX_JOURNAL_DISHES && (
+              <p className="text-[12px] text-danger">
+                {locale === 'en'
+                  ? `Reached the limit of ${MAX_JOURNAL_DISHES} linked dishes. Deselect one to choose another.`
+                  : `已达到最多关联 ${MAX_JOURNAL_DISHES} 道菜品的上限，取消勾选已有菜品后可继续选择。`}
+              </p>
+            )}
             <Input
               id="journal-dish-search"
               type="search"
@@ -501,16 +608,17 @@ export function JournalEditorSheet({
             <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto py-1">
               {filteredDishes.map((d) => {
                 const active = selectedDishIds.includes(d.id);
+                const limitReached = !active && selectedDishIds.length >= MAX_JOURNAL_DISHES;
                 return (
                   <button
                     key={d.id}
                     type="button"
                     data-journal-dish-chip={d.id}
                     aria-pressed={active}
-                    disabled={busy}
+                    disabled={busy || limitReached}
                     onClick={() => toggleDishId(d.id)}
                     className={cn(
-                      'group/dchip inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-medium transition-colors',
+                      'group/dchip inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full px-3.5 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45',
                       'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]',
                       active
                         ? 'bg-action text-action-fg'
@@ -569,7 +677,7 @@ export function JournalEditorSheet({
               aria-hidden="true"
               multiple
               disabled={busy}
-              accept="image/jpeg,image/png,image/webp,image/avif"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/bmp"
               onChange={(e) => {
                 const files = e.currentTarget.files;
                 void handleQuickSingleUpload(files);
@@ -604,7 +712,7 @@ export function JournalEditorSheet({
               tabIndex={-1}
               aria-hidden="true"
               disabled={busy}
-              accept="image/jpeg,image/png,image/webp"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/bmp"
               onChange={(e) => {
                 setPendingCover(e.currentTarget.files?.[0] ?? null);
                 e.currentTarget.value = '';

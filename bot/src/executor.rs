@@ -317,40 +317,133 @@ pub async fn execute_plan(
                 };
 
                 let mut uploaded = 0usize;
+                let mut live_count = 0usize;
                 for (sub_idx, img_ref) in image_refs.iter().enumerate() {
-                    let Some(bytes) = read_orig_image_bytes(&img_map, img_ref) else {
+                    let key = normalize_img_ref(img_ref);
+                    let Some(msg) = img_map.get(&key) else {
                         report
                             .errors
                             .push(format!("找不到缓存原图 {img_ref}，已跳过"));
                         continue;
                     };
-                    let idem = make_idempotency_key(chat_id, batch_id, idx, Some(sub_idx));
-                    match gancook
-                        .upload_meal_photo(&target_meal_id, photo_source, bytes, &idem)
-                        .await
-                    {
-                        Ok(photo_id) => {
-                            uploaded += 1;
-                            report.created_resources.push(CreatedResource {
-                                resource_type: "photo".to_string(),
-                                resource_id: photo_id,
-                                extra_id: Some(target_meal_id.clone()),
-                                label: format!(
-                                    "本餐照片 {img_ref} [{} {}]",
-                                    date_str,
-                                    slot_label_zh(&slot_str)
-                                ),
-                            });
+
+                    // Prefer un-reencoded raw_media_path (preserves Android Motion Photo MP4 tail!)
+                    let paired_video = resolve_paired_video(messages, &live_pairs, &key);
+                    let use_media_base = msg.raw_media_path.is_some() || paired_video.is_some();
+
+                    if use_media_base {
+                        let img_path = msg
+                            .raw_media_path
+                            .as_deref()
+                            .or(msg.orig_image_path.as_deref())
+                            .or(msg.vision_image_path.as_deref());
+                        let Some(img_bytes) = img_path.and_then(|p| std::fs::read(p).ok()) else {
+                            report
+                                .errors
+                                .push(format!("找不到缓存原图 {img_ref}，已跳过"));
+                            continue;
+                        };
+                        let idem_media = format!(
+                            "{}-media",
+                            make_idempotency_key(chat_id, batch_id, idx, Some(sub_idx))
+                        );
+                        match gancook
+                            .upload_media(
+                                img_bytes,
+                                "photo.jpg",
+                                "image/jpeg",
+                                paired_video,
+                                &idem_media,
+                            )
+                            .await
+                        {
+                            Ok(asset) => {
+                                if asset.kind == "live_photo" {
+                                    live_count += 1;
+                                }
+                                report.created_resources.push(CreatedResource {
+                                    resource_type: "media".to_string(),
+                                    resource_id: asset.id.clone(),
+                                    extra_id: None,
+                                    label: format!("本餐媒体 {img_ref}"),
+                                });
+                                let idem_photo =
+                                    make_idempotency_key(chat_id, batch_id, idx, Some(sub_idx));
+                                match gancook
+                                    .attach_meal_photo_media(
+                                        &target_meal_id,
+                                        photo_source,
+                                        &asset.id,
+                                        &idem_photo,
+                                    )
+                                    .await
+                                {
+                                    Ok(photo_id) => {
+                                        uploaded += 1;
+                                        report.created_resources.push(CreatedResource {
+                                            resource_type: "photo".to_string(),
+                                            resource_id: photo_id,
+                                            extra_id: Some(target_meal_id.clone()),
+                                            label: format!(
+                                                "本餐照片 {img_ref} [{} {}]",
+                                                date_str,
+                                                slot_label_zh(&slot_str)
+                                            ),
+                                        });
+                                    }
+                                    Err(e) => {
+                                        report
+                                            .errors
+                                            .push(format!("挂载照片 {img_ref} 到饭局失败：{e}"));
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                report
+                                    .errors
+                                    .push(format!("上传实况/原图 {img_ref} 失败：{e}"));
+                            }
                         }
-                        Err(e) => {
-                            report.errors.push(format!("上传照片 {img_ref} 失败：{e}"));
+                    } else {
+                        let Some(bytes) = read_orig_image_bytes(&img_map, img_ref) else {
+                            report
+                                .errors
+                                .push(format!("找不到缓存原图 {img_ref}，已跳过"));
+                            continue;
+                        };
+                        let idem = make_idempotency_key(chat_id, batch_id, idx, Some(sub_idx));
+                        match gancook
+                            .upload_meal_photo(&target_meal_id, photo_source, bytes, &idem)
+                            .await
+                        {
+                            Ok(photo_id) => {
+                                uploaded += 1;
+                                report.created_resources.push(CreatedResource {
+                                    resource_type: "photo".to_string(),
+                                    resource_id: photo_id,
+                                    extra_id: Some(target_meal_id.clone()),
+                                    label: format!(
+                                        "本餐照片 {img_ref} [{} {}]",
+                                        date_str,
+                                        slot_label_zh(&slot_str)
+                                    ),
+                                });
+                            }
+                            Err(e) => {
+                                report.errors.push(format!("上传照片 {img_ref} 失败：{e}"));
+                            }
                         }
                     }
                 }
 
                 if uploaded > 0 {
+                    let live_note = if live_count > 0 {
+                        format!("（含 {live_count} 张实况）")
+                    } else {
+                        String::new()
+                    };
                     report.lines.push(format!(
-                        "📸 已上传 {uploaded} 张高清照片到 [{} {}]",
+                        "📸 已上传 {uploaded} 张高清照片{live_note}到 [{} {}]",
                         date_str,
                         slot_label_zh(&slot_str)
                     ));
@@ -427,29 +520,95 @@ pub async fn execute_plan(
                     }
                 }
 
-                // Upload any accompanying photos attached to the outing action
+                // Upload any accompanying photos attached to the outing action (supports Live Photos too)
                 for (sub_idx, img_ref) in image_refs.iter().enumerate() {
-                    let Some(bytes) = read_orig_image_bytes(&img_map, img_ref) else {
+                    let key = normalize_img_ref(img_ref);
+                    let Some(msg) = img_map.get(&key) else {
                         continue;
                     };
+                    let paired_video = resolve_paired_video(messages, &live_pairs, &key);
+                    let use_media_base = msg.raw_media_path.is_some() || paired_video.is_some();
                     let idem_photo =
                         make_idempotency_key(chat_id, batch_id, idx, Some(sub_idx + 1));
-                    match gancook
-                        .upload_meal_photo(&target_meal_id, "meal", bytes, &idem_photo)
-                        .await
-                    {
-                        Ok(photo_id) => {
-                            report.created_resources.push(CreatedResource {
-                                resource_type: "photo".to_string(),
-                                resource_id: photo_id,
-                                extra_id: Some(target_meal_id.clone()),
-                                label: format!("外食照片 {img_ref}"),
-                            });
+
+                    if use_media_base {
+                        let img_path = msg
+                            .raw_media_path
+                            .as_deref()
+                            .or(msg.orig_image_path.as_deref())
+                            .or(msg.vision_image_path.as_deref());
+                        let Some(img_bytes) = img_path.and_then(|p| std::fs::read(p).ok()) else {
+                            continue;
+                        };
+                        let idem_media = format!("{idem_photo}-media");
+                        match gancook
+                            .upload_media(
+                                img_bytes,
+                                "photo.jpg",
+                                "image/jpeg",
+                                paired_video,
+                                &idem_media,
+                            )
+                            .await
+                        {
+                            Ok(asset) => {
+                                report.created_resources.push(CreatedResource {
+                                    resource_type: "media".to_string(),
+                                    resource_id: asset.id.clone(),
+                                    extra_id: None,
+                                    label: format!("外食媒体 {img_ref}"),
+                                });
+                                match gancook
+                                    .attach_meal_photo_media(
+                                        &target_meal_id,
+                                        "meal",
+                                        &asset.id,
+                                        &idem_photo,
+                                    )
+                                    .await
+                                {
+                                    Ok(photo_id) => {
+                                        report.created_resources.push(CreatedResource {
+                                            resource_type: "photo".to_string(),
+                                            resource_id: photo_id,
+                                            extra_id: Some(target_meal_id.clone()),
+                                            label: format!("外食照片 {img_ref}"),
+                                        });
+                                    }
+                                    Err(e) => {
+                                        report
+                                            .errors
+                                            .push(format!("挂载外食照片 {img_ref} 失败：{e}"));
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                report
+                                    .errors
+                                    .push(format!("上传外食实况/原图 {img_ref} 失败：{e}"));
+                            }
                         }
-                        Err(e) => {
-                            report
-                                .errors
-                                .push(format!("上传外食照片 {img_ref} 失败：{e}"));
+                    } else {
+                        let Some(bytes) = read_orig_image_bytes(&img_map, img_ref) else {
+                            continue;
+                        };
+                        match gancook
+                            .upload_meal_photo(&target_meal_id, "meal", bytes, &idem_photo)
+                            .await
+                        {
+                            Ok(photo_id) => {
+                                report.created_resources.push(CreatedResource {
+                                    resource_type: "photo".to_string(),
+                                    resource_id: photo_id,
+                                    extra_id: Some(target_meal_id.clone()),
+                                    label: format!("外食照片 {img_ref}"),
+                                });
+                            }
+                            Err(e) => {
+                                report
+                                    .errors
+                                    .push(format!("上传外食照片 {img_ref} 失败：{e}"));
+                            }
                         }
                     }
                 }
@@ -958,6 +1117,33 @@ fn build_image_lookup(messages: &[InboxMessage]) -> HashMap<String, &InboxMessag
         }
     }
     map
+}
+
+fn resolve_paired_video(
+    messages: &[InboxMessage],
+    live_pairs: &HashMap<String, String>,
+    img_key: &str,
+) -> Option<(Vec<u8>, &'static str, &'static str)> {
+    live_pairs
+        .get(&label_to_slug(img_key))
+        .and_then(|vslug| {
+            messages.iter().find(|m| {
+                m.img_label
+                    .as_deref()
+                    .is_some_and(|l| label_to_slug(l) == *vslug)
+            })
+        })
+        .and_then(|vmsg| vmsg.video_path.as_deref())
+        .and_then(|vpath| {
+            let bytes = std::fs::read(vpath).ok()?;
+            let lower = vpath.to_ascii_lowercase();
+            let (vname, vmime) = if lower.ends_with(".mov") {
+                ("live.mov", "video/quicktime")
+            } else {
+                ("live.mp4", "video/mp4")
+            };
+            Some((bytes, vname, vmime))
+        })
 }
 
 fn read_orig_image_bytes(

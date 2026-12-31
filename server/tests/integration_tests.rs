@@ -1759,7 +1759,7 @@ async fn phase2_native_streamable_http_mcp_flow() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(ping_res["result"], json!({}));
 
-    // 4. tools/list -> 19 cohesive tools (10 base + 9 prep/drinks/journals)
+    // 4. tools/list -> 21 cohesive tools (10 base + 9 prep/drinks/journals + 2 meal photo/detail)
     let (st, _, list_res) = send_json(
         &app,
         Method::POST,
@@ -1771,7 +1771,7 @@ async fn phase2_native_streamable_http_mcp_flow() {
     .await;
     assert_eq!(st, StatusCode::OK);
     let tools = list_res["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 21);
 
     // 5. tools/call: batch_create_dishes + search_dishes
     let (st, _, batch_mcp) = send_json(
@@ -2699,7 +2699,12 @@ async fn prep_menu_token_boundaries_admin_promote_and_dish_multi_photos() {
     assert_eq!(menu_prep["dishes"].as_array().unwrap().len(), 1);
     assert_eq!(menu_prep["dishes"][0]["id"], prep_dad_id);
 
-    // Prep dish cannot be ordered in a meal
+    // Prep dish cannot be ordered in a meal (use a future date so ordering is open regardless of clock)
+    let future_date = gancook_server::time_util::add_days(
+        &gancook_server::time_util::today_local("Asia/Shanghai"),
+        2,
+    )
+    .unwrap();
     let (st, _, meal_res) = send_json(
         &app,
         Method::POST,
@@ -2708,7 +2713,7 @@ async fn prep_menu_token_boundaries_admin_promote_and_dish_multi_photos() {
         None,
         Some(json!({
             "mealType": "dinner",
-            "date": "2026-12-30",
+            "date": future_date,
             "diningTime": "19:00",
             "deadline": "18:00"
         })),
@@ -3382,6 +3387,8 @@ async fn mcp_prep_drinks_journals_tools_end_to_end() {
         .filter_map(|t| t["name"].as_str())
         .collect();
     for expected in [
+        "get_meal_detail",
+        "add_meal_photo",
         "list_prep_dishes",
         "create_prep_dish",
         "update_prep_dish",
@@ -3899,4 +3906,1243 @@ async fn journals_score_half_star_null_and_offset_limit_pagination() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(high_rated["total"], 103);
+}
+
+#[tokio::test]
+async fn meal_photos_live_photo_modes_and_shared_media_delete_protection() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state.clone());
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "饭局实况测试家",
+            "name": "主厨",
+            "pin": "111111"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // Create a meal
+    let (st, _, meal_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/meals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "mealType": "dinner",
+            "date": "2026-12-29",
+            "diningTime": "18:30",
+            "deadline": "17:30",
+            "title": "年末实况晚餐"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let meal_id = meal_res["id"].as_str().unwrap().to_string();
+
+    // 1. Upload Live Photo to /api/v1/media, attach to BOTH meal (via JSON mediaAssetId) AND journal
+    let mp4_shared = make_synthetic_mp4(512, b"isom");
+    let motion_jpg = make_android_motion_photo_jpeg(&mp4_shared);
+    let b1 = "----SharedLiveMedia";
+    let m_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/media")
+        .header(COOKIE, &cookie)
+        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b1}"))
+        .body(Body::from(build_multi_file_multipart(
+            b1,
+            &[],
+            &[("image", "MVIMG_001.jpg", Some("image/jpeg"), &motion_jpg)],
+        )))
+        .unwrap();
+    let (st, _, m_raw) = send_raw(&app, m_req).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let m_json: Value = serde_json::from_slice(&m_raw).unwrap();
+    let shared_media_id = m_json["media"]["id"].as_str().unwrap().to_string();
+    let shared_live_video_path = m_json["media"]["liveVideoPath"].as_str().unwrap().to_string();
+    assert_eq!(m_json["media"]["kind"], "live_photo");
+
+    // Attach shared mediaAssetId to meal via JSON Body
+    let (st, _, p1_res) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/meals/{meal_id}/photos"),
+        Some(&cookie),
+        None,
+        Some(json!({ "mediaAssetId": shared_media_id, "source": "meal" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let p1_id = p1_res["photo"]["id"].as_str().unwrap().to_string();
+    assert_eq!(p1_res["photo"]["kind"], "live_photo");
+    assert_eq!(p1_res["photo"]["mediaAssetId"], shared_media_id);
+    assert_eq!(p1_res["photo"]["liveVideoPath"], shared_live_video_path);
+
+    // Also link same mediaAssetId in a 尚膳司手札 journal
+    let (st, _, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "title": "共享实况手札",
+            "bodyMd": "引用同一份实况素材",
+            "mediaIds": [shared_media_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // 2. Upload paired cover + QuickTime MOV directly to POST /api/v1/meals/{id}/photos
+    let still_jpg = make_tiny_jpeg();
+    let mov_bytes = make_synthetic_mp4(640, b"qt  ");
+    let b2 = "----MealPairedLive";
+    let p2_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/meals/{meal_id}/photos"))
+        .header(COOKIE, &cookie)
+        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b2}"))
+        .body(Body::from(build_multi_file_multipart(
+            b2,
+            &[("source", "meal"), ("durationMs", "2800")],
+            &[
+                ("file", "IMG_002.jpg", Some("image/jpeg"), &still_jpg),
+                ("video", "IMG_002.mov", Some("video/quicktime"), &mov_bytes),
+            ],
+        )))
+        .unwrap();
+    let (st, _, p2_raw) = send_raw(&app, p2_req).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let p2_json: Value = serde_json::from_slice(&p2_raw).unwrap();
+    assert_eq!(p2_json["photo"]["kind"], "live_photo");
+    assert_eq!(p2_json["photo"]["liveVideoMime"], "video/quicktime");
+    assert_eq!(p2_json["photo"]["liveDurationMs"], 2800);
+    assert!(p2_json["photo"]["mediaAssetId"].as_str().is_some());
+
+    // 3. Upload single-file Android Motion Photo directly to POST /api/v1/meals/{id}/photos
+    let b3 = "----MealDirectMotion";
+    let p3_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/meals/{meal_id}/photos"))
+        .header(COOKIE, &cookie)
+        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b3}"))
+        .body(Body::from(build_multi_file_multipart(
+            b3,
+            &[("source", "meal")],
+            &[("file", "MVIMG_003.jpg", Some("image/jpeg"), &motion_jpg)],
+        )))
+        .unwrap();
+    let (st, _, p3_raw) = send_raw(&app, p3_req).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let p3_json: Value = serde_json::from_slice(&p3_raw).unwrap();
+    assert_eq!(p3_json["photo"]["kind"], "live_photo");
+    assert_eq!(p3_json["photo"]["liveVideoMime"], "video/mp4");
+
+    // 4. GET /api/v1/meals/{id} returns all 3 live photos hydrated with liveVideoPath + liveVideoMime
+    let (st, _, detail) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/meals/{meal_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let photos = detail["photos"].as_array().unwrap();
+    assert_eq!(photos.len(), 3);
+    for p in photos {
+        assert_eq!(p["kind"], "live_photo");
+        assert!(p["mediaAssetId"].as_str().is_some());
+        assert!(p["liveVideoPath"].as_str().is_some());
+        assert!(p["liveVideoMime"].as_str().is_some());
+    }
+
+    // 5. Deleting meal_photo p1 MUST NOT delete the shared media_assets row or its disk files!
+    let (st, _, _) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/photos/{p1_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, still_media) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/media/{shared_media_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(still_media["media"]["kind"], "live_photo");
+
+    // Video file on disk MUST still stream cleanly
+    let vid_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/uploads/{shared_live_video_path}"))
+        .header(COOKIE, &cookie)
+        .header("Range", "bytes=0-31")
+        .body(Body::empty())
+        .unwrap();
+    let (st, _, range_bytes) = send_raw(&app, vid_req).await;
+    assert_eq!(st, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range_bytes.len(), 32);
+}
+
+#[tokio::test]
+async fn mcp_add_meal_photo_and_get_meal_detail_end_to_end() {
+    use base64::engine::general_purpose::STANDARD as BASE64_STD;
+    use base64::Engine;
+
+    let (_tmp, state) = test_state();
+    let app = build_app(state);
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "MCP饭局传图家",
+            "name": "主厨",
+            "pin": "111111"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    let (st, _, rec_tok) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/me/tokens",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "记录Bot", "preset": "recorder" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let rec_token = rec_tok["token"].as_str().unwrap().to_string();
+
+    let (st, _, ro_tok) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/me/tokens",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "只读Bot", "preset": "readonly" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let ro_token = ro_tok["token"].as_str().unwrap().to_string();
+
+    // Create a meal via MCP
+    let (st, _, cm_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "create_meal",
+                "arguments": {
+                    "mealType": "dinner",
+                    "date": "2026-12-29",
+                    "diningTime": "18:30",
+                    "deadline": "17:30",
+                    "title": "MCP晚餐"
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cm_payload: Value =
+        serde_json::from_str(cm_res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let meal_id = cm_payload["id"].as_str().unwrap().to_string();
+
+    // Upload a Live Photo via /api/v1/media
+    let mp4 = make_synthetic_mp4(400, b"mp42");
+    let motion_jpg = make_android_motion_photo_jpeg(&mp4);
+    let b1 = "----McpMediaUpload";
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/media")
+        .header(AUTHORIZATION, format!("Bearer {rec_token}"))
+        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b1}"))
+        .body(Body::from(build_multi_file_multipart(
+            b1,
+            &[],
+            &[("image", "MVIMG.jpg", Some("image/jpeg"), &motion_jpg)],
+        )))
+        .unwrap();
+    let (st, _, raw) = send_raw(&app, req).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let m_json: Value = serde_json::from_slice(&raw).unwrap();
+    let media_id = m_json["media"]["id"].as_str().unwrap().to_string();
+
+    // Readonly token MUST be denied by add_meal_photo
+    let (st, _, ro_err) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&ro_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "add_meal_photo",
+                "arguments": { "mealId": meal_id, "mediaAssetId": media_id }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ro_err["result"]["isError"], true);
+    assert!(ro_err["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("TOKEN_SCOPE_DENIED"));
+
+    // Recorder calls add_meal_photo with mediaAssetId + idempotencyKey
+    let (st, _, add1) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "add_meal_photo",
+                "arguments": {
+                    "mealId": meal_id,
+                    "mediaAssetId": media_id,
+                    "source": "meal",
+                    "idempotencyKey": "mcp-photo-idem-01"
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(add1["result"]["isError"], false);
+    let p1: Value =
+        serde_json::from_str(add1["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let p1_id = p1["photo"]["id"].as_str().unwrap().to_string();
+    assert_eq!(p1["photo"]["kind"], "live_photo");
+    assert_eq!(p1["photo"]["mediaAssetId"], media_id);
+
+    // Replay with same idempotencyKey returns identical photo without duplicating
+    let (st, _, add1_replay) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "add_meal_photo",
+                "arguments": {
+                    "mealId": meal_id,
+                    "mediaAssetId": media_id,
+                    "source": "meal",
+                    "idempotencyKey": "mcp-photo-idem-01"
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let p1_replay: Value =
+        serde_json::from_str(add1_replay["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(p1_replay["photo"]["id"], p1_id);
+
+    // Also attach raw Android Motion Photo via imageBase64
+    let (st, _, add2) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "add_meal_photo",
+                "arguments": {
+                    "mealId": meal_id,
+                    "imageBase64": BASE64_STD.encode(&motion_jpg),
+                    "source": "meal"
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(add2["result"]["isError"], false);
+    let p2: Value =
+        serde_json::from_str(add2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(p2["photo"]["kind"], "live_photo");
+
+    // Verify via MCP get_meal_detail (readonly token has read:meals -> succeeds!)
+    let (st, _, gmd) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&ro_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "get_meal_detail",
+                "arguments": { "mealId": meal_id }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(gmd["result"]["isError"], false);
+    let detail: Value =
+        serde_json::from_str(gmd["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(detail["meal"]["id"], meal_id);
+    assert_eq!(detail["photos"].as_array().unwrap().len(), 2);
+    assert_eq!(detail["photos"][0]["id"], p1_id);
+    assert_eq!(detail["photos"][0]["kind"], "live_photo");
+    assert_eq!(detail["photos"][0]["mediaAssetId"], media_id);
+    assert_eq!(detail["photos"][1]["kind"], "live_photo");
+}
+
+#[tokio::test]
+async fn motion_photo_hardened_vendors_ultra_hdr_samsung_huawei() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state);
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "全机型实况测试家",
+            "name": "测试员",
+            "pin": "111111"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    let primary = make_tiny_jpeg();
+    let gainmap = make_tiny_jpeg();
+    let clean_mp4 = make_synthetic_mp4(520, b"mp42");
+
+    // 1. Ultra HDR GainMap XMP (Primary + GainMap + MotionPhoto)
+    let xmp = format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="GainMap" Item:Length="{}" Item:Padding="0"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="{}" Item:Padding="0"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+        gainmap.len(),
+        clean_mp4.len()
+    );
+    let mut xmp_payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    xmp_payload.extend_from_slice(xmp.as_bytes());
+    let seg_len = (xmp_payload.len() + 2) as u16;
+    let mut ultra_hdr = Vec::new();
+    ultra_hdr.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1]);
+    ultra_hdr.extend_from_slice(&seg_len.to_be_bytes());
+    ultra_hdr.extend_from_slice(&xmp_payload);
+    ultra_hdr.extend_from_slice(&primary[2..]);
+    ultra_hdr.extend_from_slice(&gainmap);
+    ultra_hdr.extend_from_slice(&clean_mp4);
+
+    // 2. Samsung MotionPhoto_Data + SEFT trailer
+    let mut samsung = primary.clone();
+    samsung.extend_from_slice(b"MotionPhoto_Data");
+    samsung.extend_from_slice(&clean_mp4);
+    samsung.extend_from_slice(b"\x01\x00\x00\x00SamsungMetadataSEFT");
+
+    // 3. Huawei padding + LIVE_ trailer
+    let mut huawei = primary.clone();
+    huawei.extend_from_slice(&[0u8; 16]);
+    huawei.extend_from_slice(&clean_mp4);
+    huawei.extend_from_slice(b"LIVE_00000520\x00\x00hwlive_trailer");
+
+    for (label, blob) in [
+        ("ultrahdr.jpg", ultra_hdr),
+        ("samsung.jpg", samsung),
+        ("huawei.jpg", huawei),
+    ] {
+        let boundary = format!("----Vendor-{label}");
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/media")
+            .header(COOKIE, &cookie)
+            .header(
+                CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(build_multi_file_multipart(
+                &boundary,
+                &[],
+                &[("image", label, Some("image/jpeg"), &blob)],
+            )))
+            .unwrap();
+        let (st, _, raw) = send_raw(&app, req).await;
+        assert_eq!(st, StatusCode::CREATED, "{label} upload must succeed");
+        let parsed: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(parsed["media"]["kind"], "live_photo", "{label} must be live_photo");
+        let vp = parsed["media"]["liveVideoPath"].as_str().unwrap();
+
+        // Download stored video and verify it is exact clean MP4 (trailers stripped!)
+        let dl_req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/api/uploads/{vp}"))
+            .header(COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let (st, _, dl_bytes) = send_raw(&app, dl_req).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            dl_bytes.as_slice(),
+            clean_mp4.as_slice(),
+            "{label} extracted video must match clean MP4 without trailing vendor garbage"
+        );
+    }
+}
+
+#[tokio::test]
+async fn journals_shouza_filters_category_dish_has_live_and_facets() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state);
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "手札分类家",
+            "name": "主厨",
+            "pin": "111111"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // Create two dishes
+    let (st, _, d1) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/dishes",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "红烧肉", "category": "meat" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dish1_id = d1["dish"]["id"].as_str().unwrap().to_string();
+
+    let (st, _, d2) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/dishes",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "番茄炒蛋", "category": "veg" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dish2_id = d2["dish"]["id"].as_str().unwrap().to_string();
+
+    // Upload 1 live photo & 1 static photo
+    let mp4 = make_synthetic_mp4(320, b"isom");
+    let motion_jpg = make_android_motion_photo_jpeg(&mp4);
+    let static_jpg = make_tiny_jpeg();
+
+    let b1 = "----ShouzaLive";
+    let (st, _, m1_raw) = send_raw(
+        &app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/media")
+            .header(COOKIE, &cookie)
+            .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b1}"))
+            .body(Body::from(build_multi_file_multipart(
+                b1,
+                &[],
+                &[("image", "live.jpg", Some("image/jpeg"), &motion_jpg)],
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let live_mid = serde_json::from_slice::<Value>(&m1_raw).unwrap()["media"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let b2 = "----ShouzaStatic";
+    let (st, _, m2_raw) = send_raw(
+        &app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/media")
+            .header(COOKIE, &cookie)
+            .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b2}"))
+            .body(Body::from(build_multi_file_multipart(
+                b2,
+                &[],
+                &[("image", "static.jpg", Some("image/jpeg"), &static_jpg)],
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let static_mid = serde_json::from_slice::<Value>(&m2_raw).unwrap()["media"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Create 3 shouza entries across 2 categories, 2 years, tags, dishes, live vs static
+    let (st, _, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "title": "年末炖红烧肉复盘",
+            "bodyMd": "冰糖炒糖色火候刚刚好",
+            "visitedAt": "2026-12-29",
+            "cuisineCategory": "练菜复盘",
+            "tags": ["炖煮", "火候"],
+            "mediaIds": [live_mid],
+            "dishIds": [dish1_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "title": "家常晚餐记录",
+            "bodyMd": "红烧肉配番茄炒蛋",
+            "visitedAt": "2026-12-28",
+            "cuisineCategory": "每日做饭",
+            "tags": ["家常", "炖煮"],
+            "mediaIds": [static_mid],
+            "dishIds": [dish1_id, dish2_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "title": "去年冬至炖锅笔记",
+            "bodyMd": "去年的经验",
+            "visitedAt": "2025-12-21",
+            "cuisineCategory": "食谱心得",
+            "tags": ["火候"],
+            "dishIds": [dish2_id]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // 1. Check facets (categories, tags, dishes, years)
+    let (st, _, all_sz) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(all_sz["total"], 3);
+    let facets = &all_sz["facets"];
+    assert_eq!(facets["categories"].as_array().unwrap().len(), 3);
+    assert_eq!(facets["years"].as_array().unwrap().len(), 2);
+    let tag_facets = facets["tags"].as_array().unwrap();
+    assert!(tag_facets.iter().any(|t| t["name"] == "炖煮" && t["count"] == 2));
+    assert!(tag_facets.iter().any(|t| t["name"] == "火候" && t["count"] == 2));
+    let dish_facets = facets["dishes"].as_array().unwrap();
+    assert!(dish_facets
+        .iter()
+        .any(|d| d["id"] == dish1_id && d["name"] == "红烧肉" && d["count"] == 2));
+    assert!(dish_facets
+        .iter()
+        .any(|d| d["id"] == dish2_id && d["name"] == "番茄炒蛋" && d["count"] == 2));
+
+    // 2. Filter by category
+    let (st, _, by_cat) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&category=%E6%AF%8F%E6%97%A5%E5%81%9A%E9%A5%AD",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(by_cat["total"], 1);
+    assert_eq!(by_cat["journals"][0]["title"], "家常晚餐记录");
+
+    // 3. Filter by dishId
+    let (st, _, by_dish) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/journals?section=shouza&dishId={dish1_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(by_dish["total"], 2);
+
+    // 4. Filter by hasLive=1 and hasLive=0
+    let (st, _, live_only) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&hasLive=1",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(live_only["total"], 1);
+    assert_eq!(live_only["journals"][0]["title"], "年末炖红烧肉复盘");
+    assert_eq!(live_only["journals"][0]["hasLivePhoto"], true);
+
+    let (st, _, non_live) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&hasLive=0",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(non_live["total"], 2);
+}
+
+#[tokio::test]
+async fn shouza_note_type_pagination_and_facets_server_filtering() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state);
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "手札分页家",
+            "name": "主厨",
+            "pin": "222222"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // Create 2 dishes for dishId + tag combo filtering
+    let (st, _, d1) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/dishes",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "葱油拌面", "category": "staple" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dish1_id = d1["dish"]["id"].as_str().unwrap().to_string();
+
+    let (st, _, d2) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/dishes",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "番茄牛腩", "category": "meat" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dish2_id = d2["dish"]["id"].as_str().unwrap().to_string();
+
+    // Seed 26 shouza notes: 10 daily, 6 recipe, 5 practice, 3 tip, 2 unclassified
+    let specs: Vec<(Option<&str>, &str, Vec<&str>, Vec<String>)> = vec![
+        // 10 daily (2 match dish1 + 快手)
+        (Some("daily"), "2026-12-28", vec!["快手"], vec![dish1_id.clone()]),
+        (Some("daily"), "2026-12-27", vec!["快手"], vec![dish1_id.clone()]),
+        (Some("daily"), "2026-12-26", vec!["家常"], vec![dish2_id.clone()]),
+        (Some("daily"), "2026-12-25", vec!["家常"], vec![]),
+        (Some("daily"), "2026-12-24", vec!["家常"], vec![]),
+        (Some("daily"), "2026-12-23", vec!["家常"], vec![]),
+        (Some("daily"), "2026-12-22", vec!["家常"], vec![]),
+        (Some("daily"), "2026-12-21", vec!["家常"], vec![]),
+        (Some("daily"), "2026-12-20", vec!["家常"], vec![]),
+        (Some("daily"), "2026-12-19", vec!["家常"], vec![]),
+        // 6 recipe (1 matches dish1 + 快手)
+        (Some("recipe"), "2026-12-18", vec!["快手", "火候"], vec![dish1_id.clone()]),
+        (Some("recipe"), "2026-12-17", vec!["火候"], vec![dish2_id.clone()]),
+        (Some("recipe"), "2026-12-16", vec!["火候"], vec![]),
+        (Some("recipe"), "2026-12-15", vec!["火候"], vec![]),
+        (Some("recipe"), "2026-12-14", vec!["火候"], vec![]),
+        (Some("recipe"), "2026-12-13", vec!["火候"], vec![]),
+        // 5 practice (1 matches dish1 + 快手)
+        (Some("practice"), "2026-12-12", vec!["快手"], vec![dish1_id.clone()]),
+        (Some("practice"), "2026-12-11", vec!["复盘"], vec![dish2_id.clone()]),
+        (Some("practice"), "2026-12-10", vec!["复盘"], vec![]),
+        (Some("practice"), "2026-12-09", vec!["复盘"], vec![]),
+        (Some("practice"), "2026-12-08", vec!["复盘"], vec![]),
+        // 3 tip
+        (Some("tip"), "2026-12-07", vec!["技巧"], vec![]),
+        (Some("tip"), "2026-12-06", vec!["技巧"], vec![]),
+        (Some("tip"), "2026-12-05", vec!["技巧"], vec![]),
+        // 2 unclassified (omitted + unknown string — never inferred!)
+        (None, "2026-12-04", vec!["快手"], vec![dish1_id.clone()]),
+        (Some("not_a_real_type"), "2026-12-03", vec!["旧稿"], vec![]),
+    ];
+
+    let mut created_ids = Vec::new();
+    for (idx, (nt, date, tags, dishes)) in specs.into_iter().enumerate() {
+        let mut payload = json!({
+            "section": "shouza",
+            "title": format!("手札样本 #{:02}", idx + 1),
+            "bodyMd": format!("第 {} 篇测试正文", idx + 1),
+            "visitedAt": date,
+            "tags": tags,
+            "dishIds": dishes
+        });
+        if let Some(t) = nt {
+            payload["noteType"] = json!(t);
+        }
+        let (st, _, res) = send_json(
+            &app,
+            Method::POST,
+            "/api/v1/journals",
+            Some(&cookie),
+            None,
+            Some(payload),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+        created_ids.push(res["id"].as_str().unwrap().to_string());
+    }
+
+    // 1. Paginate all 26 entries (limit=10 -> 10 + 10 + 6, zero overlap)
+    let mut seen = std::collections::HashSet::new();
+    for (offset, expected_len) in [(0usize, 10usize), (10, 10), (20, 6)] {
+        let (st, _, page) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/v1/journals?section=shouza&sort=visited_desc&offset={offset}&limit=10"),
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(page["total"], 26);
+        let counts = &page["facets"]["noteTypeCounts"];
+        assert_eq!(counts["daily"], 10);
+        assert_eq!(counts["recipe"], 6);
+        assert_eq!(counts["practice"], 5);
+        assert_eq!(counts["tip"], 3);
+        assert_eq!(counts["unclassified"], 2);
+        let items = page["journals"].as_array().unwrap();
+        assert_eq!(items.len(), expected_len);
+        for item in items {
+            let id = item["id"].as_str().unwrap().to_string();
+            assert!(seen.insert(id), "duplicate id across server pages");
+        }
+    }
+    assert_eq!(seen.len(), 26);
+
+    // 2. noteQuick=daily -> strictly 10 daily entries
+    let (st, _, daily_res) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&noteQuick=daily&limit=20",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(daily_res["total"], 10);
+    assert!(daily_res["journals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|j| j["noteType"] == "daily"));
+
+    // 3. noteQuick=insights -> strictly 14 (6+5+3), paginates 10 + 4, NEVER leaks unclassified/daily
+    let mut insight_ids = std::collections::HashSet::new();
+    for (offset, expected_len) in [(0usize, 10usize), (10, 4)] {
+        let (st, _, ins_res) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/v1/journals?section=shouza&noteQuick=insights&offset={offset}&limit=10"),
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(ins_res["total"], 14);
+        let items = ins_res["journals"].as_array().unwrap();
+        assert_eq!(items.len(), expected_len);
+        for item in items {
+            let nt = item["noteType"].as_str().expect("insights must never include null");
+            assert!(matches!(nt, "recipe" | "practice" | "tip"));
+            assert!(insight_ids.insert(item["id"].as_str().unwrap().to_string()));
+        }
+    }
+    assert_eq!(insight_ids.len(), 14);
+
+    // 4. noteType=unclassified -> strictly 2 legacy entries with noteType=null
+    let (st, _, unc_res) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&noteType=unclassified",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(unc_res["total"], 2);
+    assert!(unc_res["journals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|j| j["noteType"].is_null()));
+
+    // 5. Exact noteType overrides conflicting noteQuick
+    let (st, _, override_res) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&noteQuick=daily&noteType=recipe",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(override_res["total"], 6);
+    assert!(override_res["journals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|j| j["noteType"] == "recipe"));
+
+    // 6. Combo dishId + tag: noteTypeCounts reflects dish+tag intersection (2 daily, 1 recipe, 1 practice, 0 tip, 1 unclassified)
+    //    while noteQuick=insights narrows results to 2, and facets.dishes still exposes all 2 dishes!
+    let (st, _, combo_res) = send_json(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/journals?section=shouza&dishId={dish1_id}&tag=%E5%BF%AB%E6%89%8B&noteQuick=insights"
+        ),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(combo_res["total"], 2);
+    let combo_counts = &combo_res["facets"]["noteTypeCounts"];
+    assert_eq!(combo_counts["daily"], 2);
+    assert_eq!(combo_counts["recipe"], 1);
+    assert_eq!(combo_counts["practice"], 1);
+    assert_eq!(combo_counts["tip"], 0);
+    assert_eq!(combo_counts["unclassified"], 1);
+    assert_eq!(combo_res["facets"]["dishes"].as_array().unwrap().len(), 2);
+
+    // 7. Update persistence: omitting noteType preserves it, setting new value updates it, setting null clears it
+    let target_id = &created_ids[0];
+    let (st, _, u1) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/journals/{target_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "title": "修改标题保留类型" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(u1["journal"]["noteType"], "daily");
+
+    let (st, _, u2) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/journals/{target_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "noteType": "tip" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(u2["journal"]["noteType"], "tip");
+
+    let (st, _, u3) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/journals/{target_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "noteType": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(u3["journal"]["noteType"].is_null());
+}
+
+#[tokio::test]
+async fn journals_dish_limit_50_tag_case_normalization_and_date_ordered_pagination() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state);
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "边界校验家",
+            "name": "主厨",
+            "pin": "333333"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // Seed 51 dishes via batch endpoint
+    let batch_dishes: Vec<Value> = (1..=51)
+        .map(|i| json!({ "name": format!("测试菜品 #{i:02}"), "category": "meat" }))
+        .collect();
+    let (st, _, batch_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/dishes/batch",
+        Some(&cookie),
+        None,
+        Some(json!({ "dishes": batch_dishes })),
+    )
+    .await;
+    assert!(st == StatusCode::OK || st == StatusCode::CREATED);
+    let all_dish_ids: Vec<String> = batch_res["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(all_dish_ids.len(), 51);
+
+    // 1. Submitting 51 dishes -> explicit 400 TOO_MANY_DISHES (never silent truncation!)
+    let (st, _, too_many_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "noteType": "practice",
+            "title": "超过50菜应被拒绝",
+            "bodyMd": "测试边界",
+            "visitedAt": "2026-12-29",
+            "dishIds": all_dish_ids
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(too_many_res["error"]["code"], "TOO_MANY_DISHES");
+
+    // 2. Submitting 41 dishes -> ALL 41 persisted intact (including #41!)
+    let dish_ids_41: Vec<String> = all_dish_ids[..41].to_vec();
+    let (st, _, saved_41) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "noteType": "practice",
+            "title": "41菜完整保存手札",
+            "bodyMd": "完整保留41道关联菜品",
+            "visitedAt": "2026-12-28",
+            "tags": ["BBQ", "bbq"],
+            "dishIds": dish_ids_41
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let id_41 = saved_41["id"].as_str().unwrap().to_string();
+    assert_eq!(saved_41["dishes"].as_array().unwrap().len(), 41);
+    assert_eq!(saved_41["dishes"][40]["id"], dish_ids_41[40]);
+
+    // Updating an existing journal with 51 dishes also returns 400 TOO_MANY_DISHES
+    let (st, _, put_too_many) = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/journals/{id_41}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "dishIds": all_dish_ids })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(put_too_many["error"]["code"], "TOO_MANY_DISHES");
+
+    // 3. Tag case normalization: "BBQ" and "bbq" merge into a single facet with count=2 matching filter total=2
+    let (st, _, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "noteType": "daily",
+            "title": "小写bbq手札",
+            "bodyMd": "验证大小写标签聚合一致",
+            "visitedAt": "2026-12-27",
+            "tags": ["bbq"]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // 4. Old pinned entry (2024-01-01) must NOT jump ahead of 2026 entries in shouza timeline pagination
+    let (st, _, pinned_old) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/journals",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "section": "shouza",
+            "noteType": "tip",
+            "title": "2024旧置顶笔记",
+            "bodyMd": "不应打乱按日期排序的时间线分页",
+            "visitedAt": "2024-01-01",
+            "pinned": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let old_pinned_id = pinned_old["id"].as_str().unwrap().to_string();
+
+    let (st, _, list_all) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&sort=visited_desc&offset=0&limit=2",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let bbq_facets: Vec<&Value> = list_all["facets"]["tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["name"].as_str().unwrap().eq_ignore_ascii_case("bbq"))
+        .collect();
+    assert_eq!(bbq_facets.len(), 1, "BBQ and bbq must merge into 1 facet");
+    assert_eq!(bbq_facets[0]["count"], 2);
+
+    // Page 1 (limit=2) must contain 2026-12-28 and 2026-12-27; old pinned 2024-01-01 must appear on page 2!
+    let p1 = list_all["journals"].as_array().unwrap();
+    assert_eq!(p1[0]["visitedAt"], "2026-12-28");
+    assert_eq!(p1[1]["visitedAt"], "2026-12-27");
+
+    let (st, _, list_p2) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/journals?section=shouza&sort=visited_desc&offset=2&limit=2",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let p2 = list_p2["journals"].as_array().unwrap();
+    assert_eq!(p2.len(), 1);
+    assert_eq!(p2[0]["id"], old_pinned_id);
+
+    // Filtering by tag=BBQ or tag=bbq both match exact 2 entries
+    for qtag in ["BBQ", "bbq"] {
+        let (st, _, by_tag) = send_json(
+            &app,
+            Method::GET,
+            &format!("/api/v1/journals?section=shouza&tag={qtag}"),
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(by_tag["total"], 2);
+    }
 }

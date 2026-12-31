@@ -170,8 +170,14 @@ struct MealsCreateArgs {
 struct MealsUploadPhotoArgs {
     /// Meal ID
     meal_id: String,
-    /// Path to local image file
-    file_path: PathBuf,
+    /// Path to local image file (or raw Android Motion Photo JPEG)
+    file_path: Option<PathBuf>,
+    /// Optional paired MP4/MOV video for iPhone Live Photo
+    #[arg(long, value_name = "VIDEO_PATH")]
+    video: Option<PathBuf>,
+    /// Attach an existing universal media asset ID (from `gancook media upload`)
+    #[arg(long, value_name = "MEDIA_ID")]
+    media_asset_id: Option<String>,
     /// Photo source bucket: meal (default) or review
     #[arg(long, value_enum, default_value_t = PhotoSourceArg::Meal)]
     source: PhotoSourceArg,
@@ -755,15 +761,42 @@ async fn run(cli: Cli) -> Result<(), CliError> {
                     Ok(())
                 }
                 MealsCommand::UploadPhoto(args) => {
-                    let part = file_to_multipart_part(&args.file_path).await?;
-                    let form = Form::new()
-                        .text("source", args.source.as_str().to_string())
-                        .part("file", part);
                     let path = format!(
                         "/api/v1/meals/{}/photos",
                         encode_path_segment(&args.meal_id)
                     );
-                    let resp = client.post_multipart(&path, form).await?;
+                    let resp = if let Some(ref file_path) = args.file_path {
+                        let part = file_to_multipart_part(file_path).await?;
+                        let mut form = Form::new()
+                            .text("source", args.source.as_str().to_string())
+                            .part("file", part);
+                        if let Some(ref vid_path) = args.video {
+                            let vpart = file_to_multipart_part(vid_path).await?;
+                            form = form.part("video", vpart);
+                        }
+                        client.post_multipart(&path, form).await?
+                    } else if let Some(ref maid) = args.media_asset_id {
+                        let clean = maid.trim();
+                        if clean.is_empty() {
+                            return Err(CliError::Input(
+                                "--media-asset-id cannot be empty".to_string(),
+                            ));
+                        }
+                        client
+                            .post_json(
+                                &path,
+                                &json!({
+                                    "mediaAssetId": clean,
+                                    "source": args.source.as_str(),
+                                }),
+                            )
+                            .await?
+                    } else {
+                        return Err(CliError::Input(
+                            "Provide either <FILE_PATH> (with optional --video) or --media-asset-id <MEDIA_ID>"
+                                .to_string(),
+                        ));
+                    };
                     if cli.json {
                         print_json(&resp)?;
                     } else {
@@ -1397,6 +1430,27 @@ mod tests {
             "photo.jpg",
             "--source",
             "review",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "gancook",
+            "meals",
+            "upload-photo",
+            "m-1",
+            "cover.jpg",
+            "--video",
+            "live.mov",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "gancook",
+            "meals",
+            "upload-photo",
+            "m-1",
+            "--media-asset-id",
+            "media-123",
+            "--source",
+            "meal",
         ])
         .is_ok());
         assert!(Cli::try_parse_from([

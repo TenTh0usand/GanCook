@@ -12,14 +12,17 @@ use crate::routes::journals::{
     SaveJournalInput,
 };
 use crate::routes::meals::{
-    create_meal_core, list_meals_core, save_outing_core, toggle_order_core, toggle_role,
-    CreateMealInput, ListMealsQuery, SaveOutingInput,
+    create_meal_core, get_meal_detail_core, list_meals_core, save_outing_core, toggle_order_core,
+    toggle_role, CreateMealInput, ListMealsQuery, SaveOutingInput,
 };
 use crate::routes::menu::{
     batch_create_dishes_core, create_dish_from_form, decode_inline_dish_image, delete_dish_by_id,
     load_dishes_hydrated, update_dish_from_form, BatchDishEntry, DishFormFields,
 };
-use crate::routes::photos::{submit_review_core, SubmitReviewInput};
+use crate::routes::photos::{
+    attach_meal_photo_core, decode_meal_photo_base64, submit_review_core, MealPhotoUploadInput,
+    SubmitReviewInput,
+};
 use crate::routes::prep_stats::{clean_prep_items, create_prep_core, RawPrepItem};
 use crate::state::AppState;
 use crate::time_util::{is_valid_date, is_valid_duty_kind, is_valid_meal_type, today_local};
@@ -194,6 +197,32 @@ fn mcp_tool_definitions() -> JsonValue {
                     "kind": { "type": "string", "enum": ["home", "out"] },
                     "q": { "type": "string" },
                     "date": { "type": "string", "description": "YYYY-MM-DD" }
+                }
+            }
+        },
+        {
+            "name": "get_meal_detail",
+            "description": "Fetch detailed information for a specific meal by mealId, including basic meal metadata, ordered dishes, prep/cook/clean duties, and all attached photos (with id, kind, mediaAssetId, source, path, liveVideoPath) so you can verify whether photos are already uploaded.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["mealId"],
+                "properties": {
+                    "mealId": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "add_meal_photo",
+            "description": "Attach a photo or Live Photo to a specific meal's photo wall ('这顿的照片'). Prefer passing mediaAssetId returned by POST /api/v1/media (supports Live Photos), or pass imageBase64 (supports raw Android Motion Photo JPEG). Use this whenever the user shares photos of food they cooked or ate for a meal instead of creating a journal entry.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["mealId"],
+                "properties": {
+                    "mealId": { "type": "string" },
+                    "mediaAssetId": { "type": "string", "description": "Preferred: media asset ID returned by POST /api/v1/media (static image or Live Photo)" },
+                    "imageBase64": { "type": "string", "description": "Optional base64-encoded image or raw Android Motion Photo JPEG when not using mediaAssetId" },
+                    "source": { "type": "string", "enum": ["meal", "review"], "default": "meal" },
+                    "idempotencyKey": { "type": "string" }
                 }
             }
         },
@@ -445,15 +474,19 @@ fn mcp_tool_definitions() -> JsonValue {
         },
         {
             "name": "list_journals",
-            "description": "List food journals from 天子食经 (section='shijing') or 尚膳司手札 (section='shouza') with multi-dimensional filters and facets.",
+            "description": "List food journals from 天子食经 (section='shijing') or 尚膳司手札 (section='shouza') with multi-dimensional filters (including noteType and noteQuick='all'|'daily'|'insights') and facets (cities, categories, venues, years, tags, dishes, noteTypeCounts).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "section": { "type": "string", "enum": ["shijing", "shouza", "all"] },
+                    "noteType": { "type": "string", "enum": ["daily", "recipe", "practice", "tip", "unclassified"] },
+                    "noteQuick": { "type": "string", "enum": ["all", "daily", "insights"] },
                     "city": { "type": "string" },
                     "category": { "type": "string" },
                     "venue": { "type": "string" },
                     "tag": { "type": "string" },
+                    "dishId": { "type": "string" },
+                    "hasLive": { "type": "boolean" },
                     "minScore": { "type": "number" },
                     "from": { "type": "string" },
                     "to": { "type": "string" },
@@ -465,12 +498,13 @@ fn mcp_tool_definitions() -> JsonValue {
         },
         {
             "name": "create_journal",
-            "description": "Create a food journal entry in 天子食经 (section='shijing', dining-out chronicles) or 尚膳司手札 (section='shouza', home cooking notes linked to dishes). Attach mediaIds uploaded via POST /api/v1/media (including Live Photos).",
+            "description": "Create a long-form food journal entry in 天子食经 (section='shijing', dining-out chronicles) or 尚膳司手札 (section='shouza', home cooking reflections/recipe notes linked to dishes). For regular photos of a meal the user cooked/ate, upload to the meal photo wall via add_meal_photo first instead of creating an unrequested journal.",
             "inputSchema": {
                 "type": "object",
                 "required": ["title"],
                 "properties": {
                     "section": { "type": "string", "enum": ["shijing", "shouza"], "default": "shijing" },
+                    "noteType": { "type": "string", "enum": ["daily", "recipe", "practice", "tip"], "description": "Kitchen Note category for section='shouza': daily (每日做饭), recipe (食谱心得), practice (练菜复盘), tip (厨房技巧)" },
                     "title": { "type": "string" },
                     "subtitle": { "type": "string" },
                     "bodyMd": { "type": "string" },
@@ -501,6 +535,7 @@ fn mcp_tool_definitions() -> JsonValue {
                 "properties": {
                     "id": { "type": "string" },
                     "section": { "type": "string", "enum": ["shijing", "shouza"] },
+                    "noteType": { "type": ["string", "null"], "enum": ["daily", "recipe", "practice", "tip", null] },
                     "title": { "type": "string" },
                     "subtitle": { "type": "string" },
                     "bodyMd": { "type": "string" },
@@ -530,6 +565,22 @@ fn resolve_mcp_idem_key(arg_key: Option<&str>, headers: &HeaderMap) -> Option<St
     arg_key
         .and_then(normalize_idempotency_key)
         .or_else(|| extract_idempotency_key(headers))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpGetMealDetailArgs {
+    meal_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpAddMealPhotoArgs {
+    meal_id: String,
+    media_asset_id: Option<String>,
+    image_base64: Option<String>,
+    source: Option<String>,
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -724,6 +775,55 @@ async fn dispatch_tool_call(
             let conn = state.db.get()?;
             let resp = list_meals_core(&conn, &state.config.default_tz, &q)?;
             Ok(Some(serde_json::to_string(&resp)?))
+        }
+
+        "get_meal_detail" => {
+            principal.require_scope("read:meals")?;
+            let parsed: McpGetMealDetailArgs = serde_json::from_value(args)?;
+            let conn = state.db.get()?;
+            let resp = get_meal_detail_core(&conn, principal, &parsed.meal_id)?;
+            Ok(Some(serde_json::to_string(&resp)?))
+        }
+
+        "add_meal_photo" => {
+            principal.require_scope("write:photos")?;
+            let parsed: McpAddMealPhotoArgs = serde_json::from_value(args)?;
+            let idem_key = resolve_mcp_idem_key(parsed.idempotency_key.as_deref(), headers);
+            if let Some(ref key) = idem_key {
+                let conn = state.db.get()?;
+                if let Some((_status, body)) = check_idempotency(&conn, key, &principal.user.id)? {
+                    return Ok(Some(body));
+                }
+            }
+            let image_bytes = match parsed.image_base64.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(b64) => Some(decode_meal_photo_base64(b64)?),
+                None => None,
+            };
+            let input = MealPhotoUploadInput {
+                source: if parsed.source.as_deref().map(str::trim) == Some("review") {
+                    "review".to_string()
+                } else {
+                    "meal".to_string()
+                },
+                media_asset_id: parsed
+                    .media_asset_id
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+                image_bytes,
+                video_bytes: None,
+                live_duration_ms: None,
+            };
+            let (_item, body_str) = attach_meal_photo_core(
+                state,
+                principal,
+                &parsed.meal_id,
+                input,
+                idem_key.as_deref(),
+                "/api/mcp#add_meal_photo",
+                "mcp.add_meal_photo",
+            )
+            .await?;
+            Ok(Some(body_str))
         }
 
         "create_meal" => {

@@ -15,6 +15,9 @@ import type {
   FlavorDimKey,
   HealthResponse,
   JournalDetailResponse,
+  JournalNoteGroup,
+  JournalNoteQuick,
+  JournalNoteType,
   JournalSection,
   ListJournalsResponse,
   MealDetail,
@@ -253,17 +256,49 @@ export const api = {
         },
       ),
 
-    uploadPhoto: (id: string, file: File, source: 'meal' | 'review' = 'meal') => {
-      const fd = new FormData();
-      fd.set('file', file);
-      fd.set('source', source);
-      return request<{ photo: MealDetail['photos'][number] }>(
-        `/api/v1/meals/${encodeURIComponent(id)}/photos`,
-        {
+    uploadPhoto: (
+      id: string,
+      fileOrInput:
+        | File
+        | { mediaAssetId: string; source?: 'meal' | 'review' }
+        | {
+            file: File;
+            video?: File | null;
+            source?: 'meal' | 'review';
+            durationMs?: number;
+          },
+      source: 'meal' | 'review' = 'meal',
+    ) => {
+      const path = `/api/v1/meals/${encodeURIComponent(id)}/photos`;
+      if (fileOrInput instanceof File) {
+        const fd = new FormData();
+        fd.set('file', fileOrInput);
+        fd.set('source', source);
+        return request<{ photo: MealDetail['photos'][number] }>(path, {
           method: 'POST',
           body: fd,
-        },
-      );
+        });
+      }
+      if ('mediaAssetId' in fileOrInput) {
+        return request<{ photo: MealDetail['photos'][number] }>(path, {
+          method: 'POST',
+          body: JSON.stringify({
+            mediaAssetId: fileOrInput.mediaAssetId,
+            source: fileOrInput.source ?? 'meal',
+          }),
+        });
+      }
+      const fd = new FormData();
+      fd.set('file', fileOrInput.file);
+      fd.set('source', fileOrInput.source ?? 'meal');
+      if (fileOrInput.video) fd.set('video', fileOrInput.video);
+      if (fileOrInput.durationMs !== undefined) {
+        fd.set('durationMs', String(fileOrInput.durationMs));
+      }
+      return request<{ photo: MealDetail['photos'][number] }>(path, {
+        method: 'POST',
+        body: fd,
+      });
     },
 
     votePhoto: (id: string, photoId: string) =>
@@ -770,10 +805,14 @@ export const api = {
   journals: {
     list: (params?: {
       section?: JournalSection;
+      noteType?: JournalNoteGroup;
+      noteQuick?: JournalNoteQuick;
       city?: string;
       category?: string;
       venue?: string;
       tag?: string;
+      dishId?: string;
+      hasLive?: boolean;
       minScore?: number;
       from?: string;
       to?: string;
@@ -781,13 +820,21 @@ export const api = {
       sort?: 'visited_desc' | 'score_desc' | 'updated_desc';
       offset?: number;
       limit?: number;
-    }) => request<ListJournalsResponse>(`/api/v1/journals${qs(params ?? {})}`),
+    }) =>
+      request<ListJournalsResponse>(
+        `/api/v1/journals${qs({
+          ...(params ?? {}),
+          hasLive:
+            params?.hasLive !== undefined ? (params.hasLive ? '1' : '0') : undefined,
+        })}`,
+      ),
 
     detail: (id: string) =>
       request<JournalDetailResponse>(`/api/v1/journals/${encodeURIComponent(id)}`),
 
     create: (body: {
       section: JournalSection;
+      noteType?: JournalNoteType | null;
       title: string;
       subtitle?: string | null;
       bodyMd: string;
@@ -817,6 +864,7 @@ export const api = {
       id: string,
       body: {
         section?: JournalSection;
+        noteType?: JournalNoteType | null;
         title?: string;
         subtitle?: string | null;
         bodyMd?: string;

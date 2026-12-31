@@ -1,0 +1,291 @@
+/* Scoped to meal photo surfaces. The host supplies KitProvider tokens. */
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-entry, .gml-box) {
+  --gml-red: #bc3821;
+  --gml-ease: cubic-bezier(.2,0,0,1);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-box) button,
+.gml-entry, .gml-file {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 160ms, color 160ms;
+}
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-box) button:focus-visible,
+.gml-file:has(:focus-visible), .gml-entry:focus-visible {
+  outline: 3px solid var(--gc-accent);
+  outline-offset: 2px;
+}
+.gml-box button:focus-visible, .gml-entry:focus-visible {
+  outline-color: #fff;
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 6px #241b17;
+}
+:is(.gml-grid, .gml-reviews, .gml-picker) :is([aria-disabled=true], :disabled),
+.gml-box [aria-disabled=true] { opacity: .5; cursor: default; }
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-box) svg, .gml-entry svg {
+  flex: none;
+  pointer-events: none;
+  transition: transform 100ms var(--gml-ease);
+}
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-box) :is(button, .gml-file):not(:disabled, [aria-disabled=true]):active > svg,
+.gml-entry:active svg, .gml-vote:not([aria-disabled=true]):active .gml-heart svg {
+  transform: scale(.89);
+}
+.gml-error { color: var(--gc-accent); font-size: 14px; }
+.gml-grid, .gml-reviews { display: grid; gap: 6px; grid-template-columns: repeat(3,minmax(44px,1fr)); }
+.gml-reviews { display: flex; flex-wrap: wrap; gap: 8px; }
+.gml-grid .gml-tile, .gml-reviews .gml-tile, .gml-frame {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background-color: var(--gc-sage);
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.gml-reviews .gml-tile { width: 74px; }
+.gml-frame { aspect-ratio: 4/3; }
+.gml-tile > *, .gml-vote > *, .gml-entry > * { pointer-events: none; }
+.gml-tile img, .gml-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 100ms var(--gml-ease), filter 160ms;
+}
+.gml-tile:enabled:active img { transform: scale(.97); }
+.gml-empty { display: grid; place-items: center; height: 100%; min-height: 44px; color: var(--gc-muted); }
+.gml-live, .gml-count, .gml-crown, .gml-heart {
+  position: absolute;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  min-height: 21px;
+  border-radius: 40px;
+  background: #20170fd9;
+  color: #fff;
+  font: 650 11px/1 system-ui, sans-serif;
+  animation: gml-appear 180ms var(--gml-ease);
+  pointer-events: none;
+}
+.gml-crown { top: 6px; left: 6px; background: #fffaf1; color: #9e470d; padding: 0 5px; }
+.gml-count { bottom: 6px; right: 6px; }
+.gml-live { top: 6px; right: 6px; font-size: 10px; padding-left: 4px; letter-spacing: .04em; }
+.gml-frame .gml-live { top: auto; bottom: 7px; right: auto; left: 7px; }
+.gml-entry { border-radius: 12px; min-width: 76px; }
+.gml-entry .gml-live { position: static; min-height: 30px; padding: 0 10px; gap: 5px; font-size: 12px; }
+.gml-entry .gml-live svg { width: 19px; height: 19px; }
+.gml-entry:hover .gml-live { background-color: #352317; }
+@container (max-width: 96px) {
+  .gml-tile .gml-live { width: 21px; padding: 0; }
+  .gml-tile .gml-live span { display: none; }
+}
+@container (max-width: 58px) {
+  .gml-tile :is(.gml-live, .gml-crown) { top: 2px; width: 18px; min-height: 18px; padding: 0; }
+  .gml-tile .gml-live { right: 2px; }
+  .gml-tile .gml-crown { left: 2px; }
+  .gml-tile .gml-count { bottom: 2px; right: 2px; min-height: 17px; padding: 0 4px; }
+}
+.gml-strip {
+  display: flex;
+  gap: 12px;
+  padding: 6px;
+  margin-inline: -6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gc-line) transparent;
+}
+.gml-strip .gml-vote { width: 152px; flex-direction: column; scroll-snap-align: start; border-radius: 12px; }
+.gml-vote:disabled { cursor: default; opacity: .72; }
+.gml-vote[aria-disabled=true]:enabled { cursor: wait; }
+.gml-vote[aria-pressed=true] .gml-frame { box-shadow: 0 0 0 2px var(--gc-paper), 0 0 0 4px var(--gml-red); }
+.gml-heart { right: 6px; top: 6px; width: 30px; height: 30px; }
+.gml-vote[aria-pressed=true] .gml-heart { background-color: var(--gml-red); }
+.gml-score {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 2px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 36px;
+}
+.gml-vote[aria-pressed=true] .gml-score { color: var(--gc-accent); }
+@media (hover:hover) {
+  .gml-vote:not([aria-disabled=true]):hover img, .gml-tile:enabled:hover img { filter: brightness(1.08); }
+  .gml-vote:not([aria-disabled=true]):hover .gml-heart { background-color: var(--gml-red); }
+}
+
+/* Keep the modal on the top layer while closing, even with motion disabled. */
+dialog.gml-box.gc-lightbox {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: max(8px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+  border: 0;
+  background: #161411;
+  color: #fffefa;
+  transform: none;
+  overscroll-behavior: contain;
+  transition: opacity 170ms ease;
+  overflow: auto;
+}
+dialog.gml-box[open] {
+  display: grid;
+  grid-template-rows: auto minmax(120px,1fr) auto;
+  justify-items: center;
+  gap: 10px;
+  opacity: 1;
+}
+dialog.gml-box::backdrop { background: #161411; transition: opacity 170ms ease; }
+dialog.gml-box[data-closing=true], dialog.gml-box[data-closing=true]::backdrop { opacity: 0; pointer-events: none; }
+dialog.gml-box[data-closing=true] > * { pointer-events: none; }
+@starting-style { dialog.gml-box.gc-lightbox[open] { opacity: 0; } }
+.gml-box > * { width: min(100%, 960px); min-width: 0; }
+.gml-bar, .gml-pager, .gml-byline, .gml-author, .gml-confirm, .gml-tally {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+.gml-bar { padding-left: 8px; font: italic 19px/1.3 var(--gc-serif); }
+.gml-box :is(.gml-bar, .gml-foot) button {
+  background: #ffffff14;
+  border-radius: 28px;
+  font: 600 14px/1.2 system-ui, sans-serif;
+}
+.gml-box :is(.gml-bar, .gml-foot) button:hover { background: #ffffff30; }
+.gml-stage {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.gml-stage > div, .gml-stage .gc-live { width: 100%; height: 100%; background: transparent; aspect-ratio: auto; }
+.gml-stage[data-zoom=true] { overflow: auto; overscroll-behavior: contain; }
+.gml-stage[data-zoom=true] > div { width: 175%; height: 175%; }
+.gml-stage .gc-live .gc-live-hit { position: absolute; }
+.gml-stage .gc-live .gc-live-badge, .gml-stage .gc-live .gc-live-audio { position: absolute; }
+.gml-stage .gc-live .gc-live-badge { padding-inline: 6px; }
+.gml-stage .gc-live button > span { animation: gml-appear 160ms ease-out; }
+.gml-foot { display: grid; gap: 10px; border-top: 1px solid #ffffff30; padding-top: 10px; }
+.gml-foot p { margin: 0; text-align: center; font-size: 14px; }
+.gml-foot [role=alert] { color: #ffb8a1; }
+.gml-author { flex: 1; min-width: 0; justify-content: flex-start; }
+.gml-author > :is(img, span) {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #ffdfca;
+  color: #542b20;
+}
+.gml-author div, .gml-pager div { min-width: 0; font-size: 14px; line-height: 1.45; }
+.gml-foot :is(strong, small) { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.gml-foot small { color: #d9cec5; font-size: 13px; }
+.gml-tally { gap: 5px; font-size: 14px; }
+.gml-pager { justify-content: center; }
+.gml-pager div { flex: 1; text-align: center; }
+.gml-confirm { justify-content: flex-end; font-size: 14px; gap: 6px; }
+.gml-confirm span { margin-right: auto; }
+.gml-confirm button { padding-inline: 12px; }
+.gml-box .gml-confirm .gml-solid, .gml-picker .gml-solid {
+  color: white;
+  background: var(--gml-red);
+}
+.gml-box .gml-confirm .gml-solid:hover, .gml-picker .gml-solid:enabled:hover { background: #9c2814; }
+
+/* File inputs sit directly on top of the label, including in the review editor. */
+.gml-picker { max-width: 100%; font-size: 14px; line-height: 1.45; }
+.gml-tools, .gml-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gml-actions { justify-content: flex-end; }
+.gml-picker button, .gml-file {
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 22px;
+  font-weight: 550;
+  white-space: normal;
+}
+.gml-tools > * { font-size: 13px; }
+.gml-tools > .gml-file, .gml-tools > button { background: color-mix(in srgb, var(--gc-ink) 6%, transparent); }
+.gml-tools > button[aria-expanded=true], .gml-picker button:enabled:hover, .gml-file:not([aria-disabled=true]):hover {
+  background: var(--gc-tint);
+  color: var(--gc-accent);
+}
+.gml-file { overflow: hidden; }
+.gml-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.gml-file input::file-selector-button { width: 100%; height: 100%; cursor: pointer; }
+.gml-options {
+  width: min(100%, 360px);
+  min-width: min(100%, 280px);
+  margin-top: 8px;
+  border-block: 1px solid var(--gc-line);
+  padding-block: 10px;
+}
+.gml-options > :is(.gml-file, button) {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border-radius: 10px;
+}
+.gml-options span { min-width: 0; overflow-wrap: anywhere; }
+.gml-options small { display: block; font-size: 12px; color: var(--gc-muted); font-weight: 400; }
+.gml-options > strong { font-family: var(--gc-serif); font-size: 17px; }
+.gml-options .gml-file strong, .gml-options button svg:nth-of-type(2) { margin-left: auto; color: var(--gc-accent); }
+.gml-picker p { margin: 6px 0; }
+.gml-options .gml-actions { border-top: 1px solid var(--gc-line); padding-top: 6px; margin-top: 6px; }
+
+@keyframes gml-appear { from { opacity: .3; } }
+@keyframes gml-enter { from { opacity: .4; transform: translateY(4px); } }
+:is(.gml-picker, .gml-grid, .gml-reviews, .gml-entry, .gml-votes)[data-reduce=false],
+.gml-picker[data-reduce=false] .gml-options, .gml-box[data-reduce=false] :is(.gml-bar, .gml-foot, .gml-confirm) {
+  animation: gml-enter 200ms ease-out;
+}
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-entry, .gml-box)[data-reduce=true],
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-entry, .gml-box)[data-reduce=true] * {
+  animation: none !important;
+  transition: none !important;
+}
+:is(.gml-grid, .gml-reviews, .gml-votes, .gml-picker, .gml-entry, .gml-box)[data-reduce=true] :is(svg, img, .gml-heart) {
+  transform: none !important;
+}

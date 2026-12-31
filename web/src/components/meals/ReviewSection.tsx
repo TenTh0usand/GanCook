@@ -14,12 +14,18 @@ import {
   Button,
   HalfStarsDisplay,
   HalfStarsPicker,
-  PhotoPickerPair,
   RadarChart,
   Segmented,
   Textarea,
   useToast,
 } from '@/components/ui';
+import {
+  MealPhotoPicker,
+  ReviewPhotos,
+  type MealShot,
+  type PhotoKey,
+  type PhotoSelection,
+} from '@/kit/meal-live';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
 import { compressImage } from '@/lib/compress-image';
@@ -43,7 +49,9 @@ export interface ReviewSectionProps {
   avgDims: MealDetail['avgDims'];
   avgScoreX10: number | null;
   photos: MealPhotoItem[];
+  shots: readonly MealShot[];
   currentUser: UserSummary | null;
+  onOpenPhoto: (key: PhotoKey) => void;
   onRefresh: () => Promise<void> | void;
   /** Incrementing signal from desktop sticky rail to directly open review editor & focus */
   openEditSignal?: number;
@@ -138,7 +146,9 @@ export function ReviewSection({
   avgDims,
   avgScoreX10,
   photos,
+  shots,
   currentUser,
+  onOpenPhoto,
   onRefresh,
   openEditSignal = 0,
 }: ReviewSectionProps) {
@@ -263,6 +273,14 @@ export function ReviewSection({
     return Math.round(sum / reviews.length);
   }, [avgScoreX10, reviews]);
 
+  const refreshQuietly = async () => {
+    try {
+      await onRefresh();
+    } catch {
+      // Avoid triggering picker retry when upload itself already succeeded
+    }
+  };
+
   const handleUploadReviewPhotos = async (files: File[]) => {
     if (uploadingPhoto || files.length === 0) return;
     if (remainingReviewPhotos <= 0) {
@@ -288,11 +306,40 @@ export function ReviewSection({
         okCount += 1;
       }
       if (okCount > 0) {
-        await onRefresh();
+        await refreshQuietly();
       }
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : t('photo.err.NETWORK');
       toast.error(msg);
+      throw err;
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSelectReviewPhotos = async (pick: PhotoSelection) => {
+    if (!currentUser) throw new Error('Forbidden');
+    if (pick.kind === 'photo') {
+      await handleUploadReviewPhotos(pick.files);
+      return;
+    }
+    if (remainingReviewPhotos <= 0) {
+      const msg = t('photo.err.LIMIT_REVIEW');
+      toast.error(msg);
+      throw new Error(msg);
+    }
+    setUploadingPhoto(true);
+    try {
+      await api.meals.uploadPhoto(mealId, {
+        file: pick.kind === 'android' ? pick.original : pick.still,
+        video: pick.kind === 'iphone' ? pick.movie : undefined,
+        source: 'review',
+      });
+      await refreshQuietly();
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : t('photo.err.NETWORK');
+      toast.error(msg);
+      throw err;
     } finally {
       setUploadingPhoto(false);
     }
@@ -538,10 +585,10 @@ export function ReviewSection({
                   {t('photo.reviewHint', { n: remainingReviewPhotos })}
                 </span>
                 {remainingReviewPhotos > 0 && (
-                  <PhotoPickerPair
+                  <MealPhotoPicker
                     multiple
-                    disabled={uploadingPhoto}
-                    onFiles={handleUploadReviewPhotos}
+                    disabled={uploadingPhoto || !currentUser}
+                    onSelect={handleSelectReviewPhotos}
                   />
                 )}
               </div>
@@ -733,39 +780,10 @@ export function ReviewSection({
                     </div>
                   )}
 
-                  {userPhotos.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-0.5">
-                      {userPhotos.map((p) => {
-                        const src = uploadUrl(p.thumbPath) ?? uploadUrl(p.path);
-                        const broken = brokenPhotoIds.has(p.id);
-                        return (
-                          <a
-                            key={p.id}
-                            href={uploadUrl(p.path) ?? '#'}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="block size-16 overflow-hidden rounded-[12px] bg-surface-muted"
-                          >
-                            {src && !broken ? (
-                              <img
-                                src={src}
-                                alt=""
-                                loading="lazy"
-                                onError={() =>
-                                  setBrokenPhotoIds((prev) => new Set(prev).add(p.id))
-                                }
-                                className="size-full object-cover"
-                              />
-                            ) : (
-                              <span className="flex size-full items-center justify-center text-ink-muted/75">
-                                <CameraIcon size={18} />
-                              </span>
-                            )}
-                          </a>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <ReviewPhotos
+                    photos={shots.filter((p) => p.scope === `review:${rev.userId}`)}
+                    onOpen={onOpenPhoto}
+                  />
                 </div>
               );
             })}

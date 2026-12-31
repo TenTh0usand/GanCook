@@ -1,6 +1,6 @@
 use crate::auth::{
     check_idempotency, extract_idempotency_key, idempotent_json_response, record_audit_log,
-    save_idempotency, ScopedAuth, UserSummary,
+    save_idempotency, AuthPrincipal, ScopedAuth, UserSummary,
 };
 use crate::db::get_family_settings;
 use crate::error::{AppError, AppResult};
@@ -94,6 +94,11 @@ pub struct PhotoItem {
     pub source: String,
     pub path: String,
     pub thumb_path: String,
+    pub kind: String,
+    pub media_asset_id: Option<String>,
+    pub live_video_path: Option<String>,
+    pub live_video_mime: Option<String>,
+    pub live_duration_ms: Option<i64>,
     pub width: Option<i64>,
     pub height: Option<i64>,
     pub created_at: i64,
@@ -808,16 +813,14 @@ pub async fn create_meal(
     Ok(idempotent_json_response(201, body_str, false))
 }
 
-pub async fn get_meal_detail(
-    State(state): State<Arc<AppState>>,
-    ScopedAuth(principal): ScopedAuth,
-    Path(id): Path<String>,
-) -> AppResult<Json<MealDetailResponse>> {
-    principal.require_scope("read:meals")?;
+pub fn get_meal_detail_core(
+    conn: &Connection,
+    principal: &AuthPrincipal,
+    id: &str,
+) -> AppResult<MealDetailResponse> {
     let me = &principal.user;
-    let conn = state.db.get()?;
-    let raw = fetch_raw_meals(&conn, Some(&id))?;
-    let (base, created_by, created_at) = hydrate_meal_list_items(&conn, raw)?
+    let raw = fetch_raw_meals(conn, Some(id))?;
+    let (base, created_by, created_at) = hydrate_meal_list_items(conn, raw)?
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found("MEAL_NOT_FOUND", "Meal not found"))?;
@@ -924,34 +927,67 @@ pub async fn get_meal_detail(
         }
     }
 
-    // Photos + votes + cover
+    // Photos + votes + cover (joined with media_assets for Live Photo support)
+    struct RawMealPhoto {
+        id: String,
+        user_id: Option<String>,
+        user_name: Option<String>,
+        user_avatar_path: Option<String>,
+        source: String,
+        path: String,
+        thumb_path: String,
+        kind: String,
+        media_asset_id: Option<String>,
+        live_video_path: Option<String>,
+        live_video_mime: Option<String>,
+        live_duration_ms: Option<i64>,
+        width: Option<i64>,
+        height: Option<i64>,
+        created_at: i64,
+    }
     let mut raw_photos = Vec::new();
     let mut cover_photo_pairs = Vec::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT mp.id, mp.user_id, u.name, u.avatar_path, mp.source, mp.path, mp.thumb_path, mp.width, mp.height, mp.created_at
+            "SELECT mp.id, mp.user_id, u.name, u.avatar_path, mp.source,
+                    COALESCE(m.image_path, mp.path),
+                    COALESCE(m.thumb_path, mp.thumb_path),
+                    COALESCE(m.kind, 'image'),
+                    mp.media_asset_id,
+                    m.live_video_path,
+                    m.live_video_mime,
+                    m.live_duration_ms,
+                    COALESCE(mp.width, m.width),
+                    COALESCE(mp.height, m.height),
+                    mp.created_at
              FROM meal_photos mp
              LEFT JOIN users u ON u.id = mp.user_id
+             LEFT JOIN media_assets m ON m.id = mp.media_asset_id
              WHERE mp.meal_id = ?1
              ORDER BY mp.created_at ASC",
         )?;
         let rows = stmt.query_map(params![id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
-                r.get::<_, Option<i64>>(7)?,
-                r.get::<_, Option<i64>>(8)?,
-                r.get::<_, i64>(9)?,
-            ))
+            Ok(RawMealPhoto {
+                id: r.get(0)?,
+                user_id: r.get(1)?,
+                user_name: r.get(2)?,
+                user_avatar_path: r.get(3)?,
+                source: r.get(4)?,
+                path: r.get(5)?,
+                thumb_path: r.get(6)?,
+                kind: r.get(7)?,
+                media_asset_id: r.get(8)?,
+                live_video_path: r.get(9)?,
+                live_video_mime: r.get(10)?,
+                live_duration_ms: r.get(11)?,
+                width: r.get(12)?,
+                height: r.get(13)?,
+                created_at: r.get(14)?,
+            })
         })?;
         for row in rows {
             let r = row?;
-            cover_photo_pairs.push((r.0.clone(), r.6.clone()));
+            cover_photo_pairs.push((r.id.clone(), r.thumb_path.clone()));
             raw_photos.push(r);
         }
     }
@@ -989,34 +1025,37 @@ pub async fn get_meal_detail(
         }
     }
 
-    let cover_photo_id = elect_cover(&id, &cover_photo_pairs, &cover_vote_pairs).map(|(pid, _)| pid);
+    let cover_photo_id = elect_cover(id, &cover_photo_pairs, &cover_vote_pairs).map(|(pid, _)| pid);
     let photos: Vec<PhotoItem> = raw_photos
         .into_iter()
-        .map(
-            |(pid, user_id, user_name, user_avatar_path, source, path, thumb_path, width, height, created_at)| {
-                let voters = voters_by_photo.remove(&pid).unwrap_or_default();
-                let voted_by_me = voters.iter().any(|u| u.id == me.id);
-                let can_del = principal
-                    .require_delete_permission(user_id.as_deref(), created_at, "photo")
-                    .is_ok();
-                PhotoItem {
-                    id: pid,
-                    user_id,
-                    user_name,
-                    user_avatar_path,
-                    source,
-                    path,
-                    thumb_path,
-                    width,
-                    height,
-                    created_at,
-                    votes: voters.len(),
-                    voters,
-                    voted_by_me,
-                    can_delete: can_del,
-                }
-            },
-        )
+        .map(|p| {
+            let voters = voters_by_photo.remove(&p.id).unwrap_or_default();
+            let voted_by_me = voters.iter().any(|u| u.id == me.id);
+            let can_del = principal
+                .require_delete_permission(p.user_id.as_deref(), p.created_at, "photo")
+                .is_ok();
+            PhotoItem {
+                id: p.id,
+                user_id: p.user_id,
+                user_name: p.user_name,
+                user_avatar_path: p.user_avatar_path,
+                source: p.source,
+                path: p.path,
+                thumb_path: p.thumb_path,
+                kind: p.kind,
+                media_asset_id: p.media_asset_id,
+                live_video_path: p.live_video_path,
+                live_video_mime: p.live_video_mime,
+                live_duration_ms: p.live_duration_ms,
+                width: p.width,
+                height: p.height,
+                created_at: p.created_at,
+                votes: voters.len(),
+                voters,
+                voted_by_me,
+                can_delete: can_del,
+            }
+        })
         .collect();
 
     // Reviews + average 6-axis dims
@@ -1090,7 +1129,7 @@ pub async fn get_meal_detail(
         rows
     };
 
-    Ok(Json(MealDetailResponse {
+    Ok(MealDetailResponse {
         meal: MealDetailMeal {
             base,
             created_by,
@@ -1110,7 +1149,17 @@ pub async fn get_meal_detail(
         my_review,
         avg_dims,
         venues,
-    }))
+    })
+}
+
+pub async fn get_meal_detail(
+    State(state): State<Arc<AppState>>,
+    ScopedAuth(principal): ScopedAuth,
+    Path(id): Path<String>,
+) -> AppResult<Json<MealDetailResponse>> {
+    principal.require_scope("read:meals")?;
+    let conn = state.db.get()?;
+    Ok(Json(get_meal_detail_core(&conn, &principal, &id)?))
 }
 
 pub async fn delete_meal(
@@ -1132,10 +1181,11 @@ pub async fn delete_meal(
         };
         principal.require_delete_permission(created_by.as_deref(), created_at, "meal")?;
 
-        // v2 FIX: Collect all meal_photos files BEFORE cascading delete!
+        // v2/v3 FIX: Collect only standalone meal_photos files (media_asset_id IS NULL) BEFORE cascading delete
+        // so shared media_assets referenced by journals or dish galleries are never deleted!
         let paths: Vec<(String, String)> = {
             let mut stmt = conn.prepare(
-                "SELECT path, thumb_path FROM meal_photos WHERE meal_id = ?1",
+                "SELECT path, thumb_path FROM meal_photos WHERE meal_id = ?1 AND media_asset_id IS NULL",
             )?;
             let rows = stmt
                 .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?

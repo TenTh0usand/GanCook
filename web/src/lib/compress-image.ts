@@ -85,13 +85,116 @@ function stripExt(name: string): string {
   return idx > 0 ? name.slice(0, idx) : name || 'image';
 }
 
+const IMAGE_ONLY_BMFF_BRANDS = new Set([
+  'heic',
+  'heix',
+  'hevc',
+  'hevx',
+  'mif1',
+  'msf1',
+  'avif',
+  'avis',
+]);
+
+function findPrimaryJpegEnd(buf: Uint8Array): number {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return -1;
+  let pos = 2;
+  let sawSos = false;
+
+  while (pos + 1 < buf.length) {
+    if (buf[pos] !== 0xff) break;
+    while (pos < buf.length && buf[pos] === 0xff) pos++;
+    if (pos >= buf.length) return -1;
+    const marker = buf[pos++];
+    if (marker === 0xd9) return pos;
+    if (marker === 0x00 || (marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) {
+      continue;
+    }
+    if (marker === 0xda) {
+      if (pos + 2 > buf.length) return -1;
+      const sosLen = (buf[pos] << 8) | buf[pos + 1];
+      if (sosLen < 2 || pos + sosLen > buf.length) return -1;
+      pos += sosLen;
+      sawSos = true;
+      break;
+    }
+    if (pos + 2 > buf.length) return -1;
+    const segLen = (buf[pos] << 8) | buf[pos + 1];
+    if (segLen < 2 || pos + segLen > buf.length) break;
+    pos += segLen;
+  }
+
+  if (sawSos) {
+    while (pos + 1 < buf.length) {
+      if (buf[pos] === 0xff) {
+        const next = buf[pos + 1];
+        if (next === 0xd9) return pos + 2;
+        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) {
+          pos += 2;
+          continue;
+        }
+        if (next === 0xff) {
+          pos += 1;
+          continue;
+        }
+        if (
+          next === 0xc4 ||
+          next === 0xda ||
+          next === 0xdb ||
+          next === 0xdd ||
+          next === 0xfe ||
+          (next >= 0xe0 && next <= 0xef)
+        ) {
+          if (pos + 4 <= buf.length) {
+            const segLen = (buf[pos + 2] << 8) | buf[pos + 3];
+            if (segLen >= 2 && pos + 2 + segLen <= buf.length) {
+              pos += 2 + segLen;
+              continue;
+            }
+          }
+        }
+      }
+      pos += 1;
+    }
+  }
+
+  for (let i = 2; i + 1 < buf.length; i++) {
+    if (buf[i] === 0xff && buf[i + 1] === 0xd9) return i + 2;
+  }
+  return -1;
+}
+
+function hasEmbeddedVideoFtypAfterEoi(buf: Uint8Array): boolean {
+  const start = findPrimaryJpegEnd(buf);
+  if (start < 32 || start + 12 > buf.length) return false;
+  for (let i = start; i + 12 <= buf.length; i++) {
+    if (
+      buf[i + 4] === 0x66 && // f
+      buf[i + 5] === 0x74 && // t
+      buf[i + 6] === 0x79 && // y
+      buf[i + 7] === 0x70 // p
+    ) {
+      const boxSize =
+        ((buf[i] << 24) | (buf[i + 1] << 16) | (buf[i + 2] << 8) | buf[i + 3]) >>> 0;
+      if (boxSize < 12 || boxSize > 64 || i + boxSize > buf.length) continue;
+      const brand = String.fromCharCode(buf[i + 8], buf[i + 9], buf[i + 10], buf[i + 11]);
+      if (IMAGE_ONLY_BMFF_BRANDS.has(brand)) continue;
+      if (/^[A-Za-z0-9 _-]{4}$/.test(brand)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
- * Detect whether a JPEG file is an Android Motion Photo (Pixel / Xiaomi / Samsung / OPPO)
- * carrying an embedded MP4 tail referenced by XMP `MicroVideoOffset` or `MotionPhoto`.
+ * Detect whether a JPEG file is an Android Motion Photo (Pixel / Xiaomi / Samsung / Huawei / OPPO / vivo)
+ * carrying an embedded MP4 tail (via XMP, vendor markers such as Samsung `MotionPhoto_Data`/`SEFT`
+ * or Huawei `LIVE_`, or an ISO BMFF `ftyp` video box after primary JPEG EOI `FF D9`).
  * If true, Canvas re-encoding must be skipped so the server can extract both cover + video.
  */
 export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
-  if (file.size < 64) return false;
+  if (file.size < 128 || file.size > 35 * 1024 * 1024) return false;
   const lowerName = file.name.toLowerCase();
   const isJpegLike =
     file.type === 'image/jpeg' ||
@@ -101,16 +204,50 @@ export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
   if (!isJpegLike) return false;
 
   try {
+    const decoder = new TextDecoder('latin1');
     const headLen = Math.min(file.size, 256 * 1024);
-    const buf = new Uint8Array(await file.slice(0, headLen).arrayBuffer());
-    if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+    const headBuf = new Uint8Array(await file.slice(0, headLen).arrayBuffer());
+    if (headBuf.length < 4 || headBuf[0] !== 0xff || headBuf[1] !== 0xd8) {
       return false;
     }
-    const text = new TextDecoder('latin1').decode(buf);
-    return (
-      text.includes('MicroVideoOffset') ||
-      (text.includes('MotionPhoto') && (text.includes('video/mp4') || text.includes('Item:Length')))
-    );
+    const headText = decoder.decode(headBuf);
+    if (
+      headText.includes('MicroVideoOffset') ||
+      (headText.includes('MotionPhoto') &&
+        (headText.includes('video/mp4') ||
+          headText.includes('video/quicktime') ||
+          headText.includes('Item:Length')))
+    ) {
+      return true;
+    }
+
+    // Fast tail 64KB scan for Samsung `MotionPhoto_Data`/`SEFT` and Huawei `LIVE_`/`hwlive`
+    const tailStart = Math.max(0, file.size - 64 * 1024);
+    const tailBuf =
+      tailStart === 0
+        ? headBuf
+        : new Uint8Array(await file.slice(tailStart, file.size).arrayBuffer());
+    const tailText = decoder.decode(tailBuf);
+    if (
+      tailText.includes('MotionPhoto_Data') ||
+      tailText.includes('SEFT') ||
+      tailText.includes('LIVE_') ||
+      tailText.includes('hwlive')
+    ) {
+      // Confirm there is an actual embedded MP4 box after primary EOI to avoid false positives
+      const fullBuf =
+        file.size <= headBuf.length
+          ? headBuf
+          : new Uint8Array(await file.arrayBuffer());
+      return hasEmbeddedVideoFtypAfterEoi(fullBuf);
+    }
+
+    // Fallback: inspect primary JPEG EOI -> trailing ISO BMFF `ftyp` video box
+    const fullBuf =
+      file.size <= headBuf.length
+        ? headBuf
+        : new Uint8Array(await file.arrayBuffer());
+    return hasEmbeddedVideoFtypAfterEoi(fullBuf);
   } catch {
     return false;
   }
