@@ -4,6 +4,7 @@ import { LazyMotion, MotionConfig, domMax } from 'motion/react';
 import { AppShell } from '@/components/AppShell';
 import { PageSkeleton, ToastProvider } from '@/components/ui';
 import { AppProvider, useApp } from '@/context/AppContext';
+import { FridgeProvider } from '@/context/FridgeContext';
 import { I18nProvider, useI18n } from '@/i18n';
 import { KitProvider } from '@/kit/shared';
 import { SPRINGS, useLiveReducedMotion } from '@/lib/motion';
@@ -38,6 +39,7 @@ const mealsRoute = preloadableLazy(() => import('@/pages/MealsPage'));
 const mealDetailRoute = preloadableLazy(() => import('@/pages/MealDetailPage'));
 const mealOrderRoute = preloadableLazy(() => import('@/pages/MealOrderPage'));
 const prepRoute = preloadableLazy(() => import('@/pages/PrepPage'));
+const fridgeRoute = preloadableLazy(() => import('@/pages/FridgeHostPage'));
 const dishesRoute = preloadableLazy(() => import('@/pages/DishesPage'));
 const statsRoute = preloadableLazy(() => import('@/pages/StatsPage'));
 const meRoute = preloadableLazy(() => import('@/pages/MePage'));
@@ -48,6 +50,7 @@ const MealsPage = mealsRoute.Component;
 const MealDetailPage = mealDetailRoute.Component;
 const MealOrderPage = mealOrderRoute.Component;
 const PrepPage = prepRoute.Component;
+const FridgeHostPage = fridgeRoute.Component;
 const DishesPage = dishesRoute.Component;
 const StatsPage = statsRoute.Component;
 const MePage = meRoute.Component;
@@ -65,6 +68,7 @@ function warmCoreRouteChunks(): void {
   ]).then(() =>
     Promise.allSettled([
       prepRoute.preload(),
+      fridgeRoute.preload(),
       dishesRoute.preload(),
       statsRoute.preload(),
       meRoute.preload(),
@@ -93,7 +97,11 @@ function RequireAuth() {
   }
   if (setupNeeded) return <Navigate to="/setup" replace />;
   if (!user) return <Navigate to="/login" replace />;
-  return <Outlet />;
+  return (
+    <FridgeProvider>
+      <Outlet />
+    </FridgeProvider>
+  );
 }
 
 function RequireAdmin() {
@@ -181,6 +189,14 @@ export default function App() {
                           element={
                             <Suspense fallback={<PageSkeleton />}>
                               <PrepPage />
+                            </Suspense>
+                          }
+                        />
+                        <Route
+                          path="/prep/fridge"
+                          element={
+                            <Suspense fallback={<PageSkeleton />}>
+                              <FridgeHostPage />
                             </Suspense>
                           }
                         />

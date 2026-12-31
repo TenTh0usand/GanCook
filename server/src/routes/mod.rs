@@ -2,6 +2,7 @@ pub mod admin;
 pub mod agent;
 pub mod auth;
 pub mod drinks;
+pub mod fridge;
 pub mod health;
 pub mod journals;
 pub mod mcp;
@@ -59,9 +60,6 @@ impl Predicate for SkipMediaAndRangePredicate {
 pub fn build_router(state: Arc<AppState>) -> Router {
     let upload_routes = Router::new()
         .route("/api/v1/me", patch(auth::update_me))
-        .route("/api/v1/dishes", post(menu::create_dish))
-        .route("/api/v1/dishes/{id}", put(menu::update_dish))
-        .route("/api/v1/dishes/{id}/photos", post(menu::add_dish_photo))
         .route("/api/v1/drinks", post(drinks::create_drink))
         .route("/api/v1/drinks/{id}", put(drinks::update_drink))
         .route("/api/v1/prep", post(prep_stats::create_prep))
@@ -73,6 +71,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let media_upload_routes = Router::new()
         .route("/api/v1/media", post(media::upload_media))
         .route("/api/v1/meals/{id}/photos", post(photos::upload_meal_photo))
+        .route("/api/v1/dishes", post(menu::create_dish))
+        .route("/api/v1/dishes/{id}", put(menu::update_dish))
+        .route("/api/v1/dishes/{id}/photos", post(menu::add_dish_photo))
+        .route("/api/v1/fridge/items", post(fridge::create_fridge_items))
+        .route("/api/v1/fridge/items/{id}", patch(fridge::update_fridge_item))
         .layer(DefaultBodyLimit::max(MEDIA_UPLOAD_BODY_LIMIT));
 
     let import_routes = Router::new()
@@ -176,6 +179,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Prep, Duties & Stats
         .route("/api/v1/prep", get(prep_stats::get_prep))
         .route("/api/v1/prep/{id}", delete(prep_stats::delete_prep))
+        // Fridge / Cold Storage Inventory
+        .route("/api/v1/fridge/items", get(fridge::list_fridge_items))
+        .route(
+            "/api/v1/fridge/items/{id}",
+            delete(fridge::delete_fridge_item),
+        )
         .route("/api/v1/duties", get(prep_stats::get_duties))
         .route("/api/v1/duties/toggle", post(prep_stats::toggle_duty))
         .route("/api/v1/stats", get(prep_stats::get_stats))

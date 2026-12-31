@@ -168,9 +168,10 @@ GanCook 主应用（`gancook`）与 Telegram 底座（`gancook-agent`）已内�
    - `随手拍记录助手（recorder）` 与 `管家（manager）` 预设默认包含 `write:prep_menu`、`write:drinks`、`write:journals`、`write:media`、`write:photos`。
    - Agent 对**预备菜单（`wishlist` 想吃 / `learning` 学做）拥有完整增删改权限**；当没有实拍图时，默认提示词要求 Agent 自动生成配图或绘制干净的暖色系手绘安全 SVG（严禁 `<script>` / `on*=` / `<foreignObject>` / 外部 URL）。
    - **转正红线不变**：只有家庭管理员在网页端登录 Session 后，才可将预备菜一键转正至正式菜谱（`POST /api/v1/dishes/{id}/promote`），Agent Token 不可越权转正或修改他人正式菜。
-3. **内置 MCP 工具一览（`/api/mcp`，共 21 个工具）**：
+3. **内置 MCP 工具一览（`/api/mcp`，共 24 个工具）**：
    - **饭局与照片**：`get_kitchen_context`、`list_meals`、`get_meal_detail`、`create_meal`、`add_meal_photo`（支持 `mediaAssetId` 实况挂载或 `imageBase64`）、`toggle_meal_orders`、`record_outing`、`submit_meal_review`、`toggle_my_duty`
    - **备菜与菜谱**：`log_prep`、`search_dishes`、`batch_create_dishes`
+   - **冰箱 / 冷库库存**：`list_fridge_items`（按状态/温区/品类/临期/关键词检索库存并返回摘要）、`batch_add_fridge_items`（单次最多 50 项批量入库，支持独立裁切图 `imageBase64`/`mediaAssetId` 或系统贴图 `stickerKey` 与自动保质期推算）、`update_fridge_item`（改温区/数量/贴图、快捷延期 `extendDays`、标记消耗/丢弃或恢复在库）
    - **预备菜单**：`list_prep_dishes`、`create_prep_dish`（支持 `svgContent` / `imageBase64`）、`update_prep_dish`、`delete_prep_dish`
    - **饮品模块**：`list_drinks`、`create_drink_order`
    - **双栏食记**：`list_journals`（支持 `category` / `dishId` / `hasLive` 筛选与多维 facets）、`create_journal`、`update_journal`（支持 `section: "shijing" | "shouza"`、`mediaIds`、`dishIds`）

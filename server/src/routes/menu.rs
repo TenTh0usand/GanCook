@@ -4,7 +4,10 @@ use crate::auth::{
 };
 use crate::db::get_family_settings;
 use crate::error::{AppError, AppResult};
-use crate::media::process_dish_or_svg_image;
+use crate::media::{
+    looks_like_svg, process_dish_or_svg_image, process_meal_photo,
+    try_extract_android_motion_photo, validate_live_video_bytes,
+};
 use crate::state::AppState;
 use crate::storage::{put_file, remove_file};
 use crate::time_util::{add_days, is_valid_date, now_sec, today_local};
@@ -54,9 +57,11 @@ pub struct DishPhotoItem {
     pub dish_id: String,
     pub image_path: String,
     pub thumb_path: Option<String>,
+    pub kind: String,
     pub media_asset_id: Option<String>,
     pub live_video_path: Option<String>,
     pub live_video_mime: Option<String>,
+    pub live_duration_ms: Option<i64>,
     pub is_cover: bool,
     pub sort: i64,
     pub created_by: Option<String>,
@@ -265,27 +270,30 @@ pub fn load_dishes_hydrated(
     {
         let mut stmt = conn.prepare(
             "SELECT dp.id, dp.dish_id, dp.image_path, COALESCE(dp.thumb_path, ma.thumb_path),
-                    dp.media_asset_id, ma.live_video_path, ma.live_video_mime,
+                    CASE WHEN ma.kind = 'live_photo' OR ma.live_video_path IS NOT NULL THEN 'live_photo' ELSE 'image' END,
+                    dp.media_asset_id, ma.live_video_path, ma.live_video_mime, ma.live_duration_ms,
                     dp.is_cover, dp.sort, dp.created_by, dp.created_at
              FROM dish_photos dp
              LEFT JOIN media_assets ma ON ma.id = dp.media_asset_id
              ORDER BY dp.is_cover DESC, dp.sort ASC, dp.created_at ASC",
         )?;
         let rows = stmt.query_map([], |r| {
-            let created_by: Option<String> = r.get(9)?;
+            let created_by: Option<String> = r.get(11)?;
             let can_del = me_is_admin || created_by.as_deref() == Some(me_id);
             Ok(DishPhotoItem {
                 id: r.get(0)?,
                 dish_id: r.get(1)?,
                 image_path: r.get(2)?,
                 thumb_path: r.get(3)?,
-                media_asset_id: r.get(4)?,
-                live_video_path: r.get(5)?,
-                live_video_mime: r.get(6)?,
-                is_cover: r.get::<_, i64>(7)? != 0,
-                sort: r.get(8)?,
+                kind: r.get(4)?,
+                media_asset_id: r.get(5)?,
+                live_video_path: r.get(6)?,
+                live_video_mime: r.get(7)?,
+                live_duration_ms: r.get(8)?,
+                is_cover: r.get::<_, i64>(9)? != 0,
+                sort: r.get(10)?,
                 created_by,
-                created_at: r.get(10)?,
+                created_at: r.get(12)?,
                 can_delete: can_del,
             })
         })?;
@@ -544,6 +552,175 @@ pub struct DishFormFields {
     pub source_url: Option<String>,
     pub remove_image: bool,
     pub image_bytes: Option<Vec<u8>>,
+    pub video_bytes: Option<Vec<u8>>,
+    pub live_duration_ms: Option<i64>,
+}
+
+struct NewDishMediaAsset {
+    id: String,
+    kind: String,
+    image_path: String,
+    thumb_path: String,
+    live_video_path: String,
+    live_video_mime: String,
+    live_duration_ms: Option<i64>,
+    width: i64,
+    height: i64,
+    size_bytes: i64,
+}
+
+struct PreparedDishMedia {
+    image_path: String,
+    thumb_path: Option<String>,
+    kind: String,
+    media_asset_id: Option<String>,
+    live_video_path: Option<String>,
+    live_video_mime: Option<String>,
+    live_duration_ms: Option<i64>,
+    new_media_asset: Option<NewDishMediaAsset>,
+    uploaded_files: Vec<String>,
+}
+
+async fn prepare_dish_media_upload(
+    state: &AppState,
+    raw_image: Vec<u8>,
+    video_bytes: Option<Vec<u8>>,
+    live_duration_ms: Option<i64>,
+) -> AppResult<PreparedDishMedia> {
+    if !looks_like_svg(&raw_image) {
+        let resolved_live: Option<(Vec<u8>, Vec<u8>, &'static str, &'static str)> =
+            if let Some(vbytes) = video_bytes {
+                let (vext, vmime) = validate_live_video_bytes(&vbytes)?;
+                Some((raw_image.clone(), vbytes, vext, vmime))
+            } else if let Some(extracted) = try_extract_android_motion_photo(&raw_image) {
+                Some((
+                    extracted.still_bytes,
+                    extracted.video_bytes,
+                    extracted.video_ext,
+                    extracted.video_mime,
+                ))
+            } else {
+                None
+            };
+
+        if let Some((still_input, vbytes, vext, vmime)) = resolved_live {
+            let processed = process_meal_photo(&still_input)?;
+            let media_id = Uuid::new_v4().to_string();
+            let main_name = format!("{media_id}.webp");
+            let thumb_name = format!("{media_id}_t.webp");
+            let vname = format!("{media_id}.{vext}");
+            let total_size_bytes =
+                (processed.main_webp.len() + processed.thumb_webp.len() + vbytes.len()) as i64;
+            let mut uploaded_files = Vec::with_capacity(3);
+
+            let image_path =
+                put_file(state, "media", &main_name, processed.main_webp, "image/webp").await?;
+            uploaded_files.push(image_path.clone());
+
+            let thumb_path = match put_file(
+                state,
+                "media",
+                &thumb_name,
+                processed.thumb_webp,
+                "image/webp",
+            )
+            .await
+            {
+                Ok(tp) => {
+                    uploaded_files.push(tp.clone());
+                    tp
+                }
+                Err(e) => {
+                    for f in &uploaded_files {
+                        remove_file(state, Some(f)).await;
+                    }
+                    return Err(e);
+                }
+            };
+
+            let vp = match put_file(state, "media", &vname, vbytes, vmime).await {
+                Ok(vp) => {
+                    uploaded_files.push(vp.clone());
+                    vp
+                }
+                Err(e) => {
+                    for f in &uploaded_files {
+                        remove_file(state, Some(f)).await;
+                    }
+                    return Err(e);
+                }
+            };
+
+            let new_asset = NewDishMediaAsset {
+                id: media_id.clone(),
+                kind: "live_photo".to_string(),
+                image_path: image_path.clone(),
+                thumb_path: thumb_path.clone(),
+                live_video_path: vp.clone(),
+                live_video_mime: vmime.to_string(),
+                live_duration_ms,
+                width: processed.width as i64,
+                height: processed.height as i64,
+                size_bytes: total_size_bytes,
+            };
+
+            return Ok(PreparedDishMedia {
+                image_path,
+                thumb_path: Some(thumb_path),
+                kind: "live_photo".to_string(),
+                media_asset_id: Some(media_id),
+                live_video_path: Some(vp),
+                live_video_mime: Some(vmime.to_string()),
+                live_duration_ms,
+                new_media_asset: Some(new_asset),
+                uploaded_files,
+            });
+        }
+    }
+
+    let processed = process_dish_or_svg_image(&raw_image)?;
+    let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
+    let saved = put_file(state, "dishes", &fname, processed.bytes, processed.content_type).await?;
+    Ok(PreparedDishMedia {
+        image_path: saved.clone(),
+        thumb_path: None,
+        kind: "image".to_string(),
+        media_asset_id: None,
+        live_video_path: None,
+        live_video_mime: None,
+        live_duration_ms: None,
+        new_media_asset: None,
+        uploaded_files: vec![saved],
+    })
+}
+
+fn insert_new_dish_media_asset(
+    conn: &Connection,
+    asset: &NewDishMediaAsset,
+    uploader_id: &str,
+    created_at: i64,
+) -> AppResult<()> {
+    conn.execute(
+        "INSERT INTO media_assets
+         (id, kind, image_path, thumb_path, live_video_path, live_video_mime, live_duration_ms,
+          width, height, size_bytes, uploaded_by, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            asset.id,
+            asset.kind,
+            asset.image_path,
+            asset.thumb_path,
+            asset.live_video_path,
+            asset.live_video_mime,
+            asset.live_duration_ms,
+            asset.width,
+            asset.height,
+            asset.size_bytes,
+            uploader_id,
+            created_at
+        ],
+    )?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -675,10 +852,24 @@ async fn parse_dish_request(state: &Arc<AppState>, req: Request) -> AppResult<Di
                     let s = field.text().await?;
                     out.remove_image = s == "1" || s.eq_ignore_ascii_case("true");
                 }
-                "image" | "file" => {
+                "image" | "file" | "photo" => {
                     let b = field.bytes().await?;
                     if !b.is_empty() {
                         out.image_bytes = Some(b.to_vec());
+                    }
+                }
+                "video" | "liveVideo" | "live_video" => {
+                    let b = field.bytes().await?;
+                    if !b.is_empty() {
+                        out.video_bytes = Some(b.to_vec());
+                    }
+                }
+                "durationMs" | "liveDurationMs" => {
+                    let s = field.text().await?;
+                    if let Ok(v) = s.trim().parse::<i64>() {
+                        if (0..=60_000).contains(&v) {
+                            out.live_duration_ms = Some(v);
+                        }
                     }
                 }
                 _ => {}
@@ -827,25 +1018,37 @@ pub async fn create_dish_from_form(
     let tags_json = serde_json::to_string(&form.tags)?;
     let pinned = i64::from(form.pinned.unwrap_or(false));
 
-    let image_path = if let Some(raw) = form.image_bytes {
-        let processed = process_dish_or_svg_image(&raw)?;
-        let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
-        Some(put_file(state, "dishes", &fname, processed.bytes, processed.content_type).await?)
+    let prepared_media = if let Some(raw) = form.image_bytes {
+        Some(
+            prepare_dish_media_upload(state, raw, form.video_bytes, form.live_duration_ms).await?,
+        )
     } else {
         None
     };
+    let image_path = prepared_media.as_ref().map(|m| m.image_path.clone());
+    let uploaded_files = prepared_media
+        .as_ref()
+        .map(|m| m.uploaded_files.clone())
+        .unwrap_or_default();
 
     let id = Uuid::new_v4().to_string();
     let now = now_sec();
 
     let dish_res: AppResult<(DishItem, String)> = (|| {
-        let conn = state.db.get()?;
+        let mut conn = state.db.get()?;
         let (cat, subcat) =
             sanitize_category_pair(&conn, form.category.as_deref(), form.subcategory.as_deref())?;
         let settings = get_family_settings(&conn, &state.config.default_tz)?;
         let today = today_local(&settings.timezone);
 
-        conn.execute(
+        let tx = conn.transaction()?;
+        if let Some(ref media) = prepared_media {
+            if let Some(ref asset) = media.new_media_asset {
+                insert_new_dish_media_asset(&tx, asset, &me.id, now)?;
+            }
+        }
+
+        tx.execute(
             "INSERT INTO dishes
              (id, name, description, image_path, tags, status, category, subcategory, pinned,
               created_by, created_at, menu_stage, prep_kind, recipe_md, source_url)
@@ -868,22 +1071,30 @@ pub async fn create_dish_from_form(
             ],
         )?;
 
-        if let Some(ref img_p) = image_path {
-            conn.execute(
+        if let Some(ref media) = prepared_media {
+            tx.execute(
                 "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by, created_at)
-                 VALUES (?1, ?2, ?3, NULL, NULL, 1, 0, ?4, ?5)",
-                params![Uuid::new_v4().to_string(), id, img_p, me.id, now],
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 0, ?6, ?7)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    id,
+                    media.image_path,
+                    media.thumb_path,
+                    media.media_asset_id,
+                    me.id,
+                    now
+                ],
             )?;
         }
 
-        let dish = load_dishes_hydrated(&conn, &me.id, me.is_admin, &today, true, Some(&id), None, None)?
+        let dish = load_dishes_hydrated(&tx, &me.id, me.is_admin, &today, true, Some(&id), None, None)?
             .into_iter()
             .next()
             .ok_or_else(|| AppError::internal("Created dish not found"))?;
         let body_str = serde_json::to_string(&serde_json::json!({ "dish": dish }))?;
 
         record_audit_log(
-            &conn,
+            &tx,
             principal,
             if menu_stage == "prep" {
                 "prep_dish.create"
@@ -903,8 +1114,9 @@ pub async fn create_dish_from_form(
             ),
         );
         if let Some(key) = idem_key {
-            save_idempotency(&conn, key, principal, "POST", idem_path, 201, &body_str)?;
+            save_idempotency(&tx, key, principal, "POST", idem_path, 201, &body_str)?;
         }
+        tx.commit()?;
 
         Ok((dish, body_str))
     })();
@@ -912,7 +1124,9 @@ pub async fn create_dish_from_form(
     match dish_res {
         Ok(v) => Ok(v),
         Err(e) => {
-            remove_file(state, image_path.as_deref()).await;
+            for f in &uploaded_files {
+                remove_file(state, Some(f)).await;
+            }
             Err(e)
         }
     }
@@ -1303,20 +1517,25 @@ pub async fn update_dish_from_form(
 
     let mut new_image = old_image.clone();
     let mut replace_old = false;
+    let mut prepared_media: Option<PreparedDishMedia> = None;
     if let Some(raw_img) = form.image_bytes {
-        let processed = process_dish_or_svg_image(&raw_img)?;
-        let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
-        let saved =
-            put_file(state, "dishes", &fname, processed.bytes, processed.content_type).await?;
-        new_image = Some(saved);
+        let prepared =
+            prepare_dish_media_upload(state, raw_img, form.video_bytes, form.live_duration_ms)
+                .await?;
+        new_image = Some(prepared.image_path.clone());
+        prepared_media = Some(prepared);
         replace_old = true;
     } else if form.remove_image {
         new_image = None;
         replace_old = true;
     }
+    let newly_uploaded_files = prepared_media
+        .as_ref()
+        .map(|m| m.uploaded_files.clone())
+        .unwrap_or_default();
 
     let mut extra_removed_files: Vec<String> = Vec::new();
-    let dish = {
+    let dish_res: AppResult<DishItem> = (|| {
         let mut conn = state.db.get()?;
         let cat_input = form.category.as_deref().or(old_cat.as_deref());
         let sub_input = if form.category.is_some() || form.subcategory.is_some() {
@@ -1327,6 +1546,12 @@ pub async fn update_dish_from_form(
         let (cat, subcat) = sanitize_category_pair(&conn, cat_input, sub_input)?;
 
         let tx = conn.transaction()?;
+        let now = now_sec();
+        if let Some(ref media) = prepared_media {
+            if let Some(ref asset) = media.new_media_asset {
+                insert_new_dish_media_asset(&tx, asset, &me.id, now)?;
+            }
+        }
         tx.execute(
             "UPDATE dishes
              SET name = ?1, description = ?2, image_path = ?3, tags = ?4, category = ?5,
@@ -1350,7 +1575,7 @@ pub async fn update_dish_from_form(
         )?;
 
         if replace_old {
-            if let Some(ref img_p) = new_image {
+            if let Some(ref media) = prepared_media {
                 // Replace current cover row or insert new cover row while keeping other gallery photos intact
                 let cur_cover: Option<(String, String, Option<String>)> = tx
                     .query_row(
@@ -1363,8 +1588,8 @@ pub async fn update_dish_from_form(
                     .optional()?;
                 if let Some((cid, cpath, cmedia)) = cur_cover {
                     tx.execute(
-                        "UPDATE dish_photos SET image_path = ?1, thumb_path = NULL, media_asset_id = NULL WHERE id = ?2",
-                        params![img_p, cid],
+                        "UPDATE dish_photos SET image_path = ?1, thumb_path = ?2, media_asset_id = ?3 WHERE id = ?4",
+                        params![media.image_path, media.thumb_path, media.media_asset_id, cid],
                     )?;
                     if cmedia.is_none() && old_image.as_deref() != Some(cpath.as_str()) {
                         extra_removed_files.push(cpath);
@@ -1376,8 +1601,16 @@ pub async fn update_dish_from_form(
                     )?;
                     tx.execute(
                         "INSERT INTO dish_photos (id, dish_id, image_path, thumb_path, media_asset_id, is_cover, sort, created_by, created_at)
-                         VALUES (?1, ?2, ?3, NULL, NULL, 1, 0, ?4, ?5)",
-                        params![Uuid::new_v4().to_string(), id, img_p, me.id, now_sec()],
+                         VALUES (?1, ?2, ?3, ?4, ?5, 1, 0, ?6, ?7)",
+                        params![
+                            Uuid::new_v4().to_string(),
+                            id,
+                            media.image_path,
+                            media.thumb_path,
+                            media.media_asset_id,
+                            me.id,
+                            now
+                        ],
                     )?;
                 }
             } else {
@@ -1420,7 +1653,17 @@ pub async fn update_dish_from_form(
             Some(&dish.id),
             &format!("编辑菜品 {}", dish.name),
         );
-        dish
+        Ok(dish)
+    })();
+
+    let dish = match dish_res {
+        Ok(d) => d,
+        Err(e) => {
+            for f in &newly_uploaded_files {
+                remove_file(state, Some(f)).await;
+            }
+            return Err(e);
+        }
     };
 
     if replace_old && old_image != new_image {
@@ -1763,6 +2006,8 @@ fn require_dish_gallery_edit_permission(
 #[derive(Default)]
 struct AddDishPhotoParsed {
     image_bytes: Option<Vec<u8>>,
+    video_bytes: Option<Vec<u8>>,
+    live_duration_ms: Option<i64>,
     media_asset_id: Option<String>,
     is_cover: Option<bool>,
 }
@@ -1774,7 +2019,10 @@ struct AddDishPhotoJson {
     svg_content: Option<String>,
     image_base64: Option<String>,
     media_asset_id: Option<String>,
+    #[serde(alias = "setCover")]
     is_cover: Option<bool>,
+    duration_ms: Option<i64>,
+    live_duration_ms: Option<i64>,
 }
 
 async fn parse_add_dish_photo_request(
@@ -1796,13 +2044,13 @@ async fn parse_add_dish_photo_request(
         while let Some(field) = mp.next_field().await? {
             let fname = field.name().unwrap_or("").to_string();
             match fname.as_str() {
-                "mediaAssetId" => {
+                "mediaAssetId" | "media_asset_id" => {
                     let s = field.text().await?;
                     if !s.trim().is_empty() {
                         out.media_asset_id = Some(s.trim().to_string());
                     }
                 }
-                "isCover" => {
+                "isCover" | "setCover" => {
                     let s = field.text().await?;
                     out.is_cover = Some(s == "1" || s.eq_ignore_ascii_case("true") || s == "on");
                 }
@@ -1816,6 +2064,20 @@ async fn parse_add_dish_photo_request(
                     let b = field.bytes().await?;
                     if !b.is_empty() {
                         out.image_bytes = Some(b.to_vec());
+                    }
+                }
+                "video" | "liveVideo" | "live_video" => {
+                    let b = field.bytes().await?;
+                    if !b.is_empty() {
+                        out.video_bytes = Some(b.to_vec());
+                    }
+                }
+                "durationMs" | "liveDurationMs" => {
+                    let s = field.text().await?;
+                    if let Ok(v) = s.trim().parse::<i64>() {
+                        if (0..=60_000).contains(&v) {
+                            out.live_duration_ms = Some(v);
+                        }
                     }
                 }
                 _ => {}
@@ -1835,6 +2097,11 @@ async fn parse_add_dish_photo_request(
             parsed.svg_image.or(parsed.svg_content),
             parsed.image_base64,
         )?;
+        if let Some(dur) = parsed.live_duration_ms.or(parsed.duration_ms) {
+            if (0..=60_000).contains(&dur) {
+                out.live_duration_ms = Some(dur);
+            }
+        }
     }
     Ok(out)
 }
@@ -1885,38 +2152,79 @@ pub async fn add_dish_photo(
 
     let parsed = parse_add_dish_photo_request(&state, req).await?;
 
-    let mut uploaded_new_file: Option<String> = None;
-    let (image_path, thumb_path, media_asset_id, live_video_path, live_video_mime) =
-        if let Some(ref maid) = parsed.media_asset_id {
-            let conn = state.db.get()?;
-            let row: Option<(String, String, Option<String>, Option<String>)> = conn
-                .query_row(
-                    "SELECT image_path, thumb_path, live_video_path, live_video_mime
-                     FROM media_assets WHERE id = ?1",
-                    params![maid],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                )
-                .optional()?;
-            let Some((ip, tp, lv, lvm)) = row else {
-                return Err(AppError::not_found(
-                    "MEDIA_NOT_FOUND",
-                    "Media asset not found",
-                ));
-            };
-            (ip, Some(tp), Some(maid.clone()), lv, lvm)
-        } else if let Some(raw) = parsed.image_bytes {
-            let processed = process_dish_or_svg_image(&raw)?;
-            let fname = format!("{}.{}", Uuid::new_v4(), processed.ext);
-            let saved =
-                put_file(&state, "dishes", &fname, processed.bytes, processed.content_type).await?;
-            uploaded_new_file = Some(saved.clone());
-            (saved, None, None, None, None)
-        } else {
-            return Err(AppError::bad_request(
-                "MISSING_FILE",
-                "Provide image file, svgImage, imageBase64, or mediaAssetId",
+    let mut uploaded_new_files: Vec<String> = Vec::new();
+    let mut new_media_asset: Option<NewDishMediaAsset> = None;
+    let (
+        image_path,
+        thumb_path,
+        kind,
+        media_asset_id,
+        live_video_path,
+        live_video_mime,
+        live_duration_ms,
+    ) = if let Some(ref maid) = parsed.media_asset_id {
+        let conn = state.db.get()?;
+        let row: Option<(
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        )> = conn
+            .query_row(
+                "SELECT image_path, thumb_path, kind, live_video_path, live_video_mime, live_duration_ms
+                 FROM media_assets WHERE id = ?1",
+                params![maid],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((ip, tp, mk, lv, lvm, ldur)) = row else {
+            return Err(AppError::not_found(
+                "MEDIA_NOT_FOUND",
+                "Media asset not found",
             ));
         };
+        let resolved_kind = if mk == "live_photo" || lv.is_some() {
+            "live_photo".to_string()
+        } else {
+            "image".to_string()
+        };
+        (ip, Some(tp), resolved_kind, Some(maid.clone()), lv, lvm, ldur)
+    } else if let Some(raw) = parsed.image_bytes {
+        let prepared = prepare_dish_media_upload(
+            &state,
+            raw,
+            parsed.video_bytes,
+            parsed.live_duration_ms,
+        )
+        .await?;
+        uploaded_new_files = prepared.uploaded_files;
+        new_media_asset = prepared.new_media_asset;
+        (
+            prepared.image_path,
+            prepared.thumb_path,
+            prepared.kind,
+            prepared.media_asset_id,
+            prepared.live_video_path,
+            prepared.live_video_mime,
+            prepared.live_duration_ms,
+        )
+    } else {
+        return Err(AppError::bad_request(
+            "MISSING_FILE",
+            "Provide image file, svgImage, imageBase64, or mediaAssetId",
+        ));
+    };
 
     let make_cover = parsed.is_cover.unwrap_or(existing_count == 0) || existing_count == 0;
     let photo_id = Uuid::new_v4().to_string();
@@ -1925,6 +2233,9 @@ pub async fn add_dish_photo(
     let res: AppResult<String> = (|| {
         let mut conn = state.db.get()?;
         let tx = conn.transaction()?;
+        if let Some(ref asset) = new_media_asset {
+            insert_new_dish_media_asset(&tx, asset, &me.id, now)?;
+        }
         let max_sort: i64 = tx.query_row(
             "SELECT COALESCE(MAX(sort), -1) FROM dish_photos WHERE dish_id = ?1",
             params![dish_id],
@@ -1973,9 +2284,11 @@ pub async fn add_dish_photo(
             dish_id: dish_id.clone(),
             image_path: image_path.clone(),
             thumb_path: thumb_path.clone(),
+            kind: kind.clone(),
             media_asset_id: media_asset_id.clone(),
             live_video_path,
             live_video_mime,
+            live_duration_ms,
             is_cover: make_cover,
             sort: next_sort,
             created_by: Some(me.id.clone()),
@@ -1997,7 +2310,14 @@ pub async fn add_dish_photo(
             },
             "dish_photo",
             Some(&photo_id),
-            &format!("添加菜品照片 (dish={dish_id})"),
+            &format!(
+                "{} (dish={dish_id})",
+                if kind == "live_photo" {
+                    "添加菜品实况照片"
+                } else {
+                    "添加菜品照片"
+                }
+            ),
         );
         if let Some(ref key) = idem_key {
             save_idempotency(
@@ -2017,7 +2337,7 @@ pub async fn add_dish_photo(
     let body_str = match res {
         Ok(s) => s,
         Err(e) => {
-            if let Some(ref p) = uploaded_new_file {
+            for p in &uploaded_new_files {
                 remove_file(&state, Some(p)).await;
             }
             return Err(e);

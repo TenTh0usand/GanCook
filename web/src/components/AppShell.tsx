@@ -15,6 +15,7 @@ import {
 import { BowlMark } from '@/components/illustrations/KitchenArt';
 import { Avatar } from '@/components/ui/Avatar';
 import { useApp } from '@/context/AppContext';
+import { prepRoutes } from '@/kit/fridge';
 import { SectionNav } from '@/kit/menu';
 import { cn } from '@/lib/format';
 import { DURATIONS, EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
@@ -77,6 +78,7 @@ function isDockHiddenRoute(pathname: string): boolean {
 function isWideRoute(pathname: string): boolean {
   return (
     pathname.startsWith('/dishes') ||
+    pathname.startsWith('/prep/fridge') ||
     pathname.startsWith('/stats') ||
     pathname.startsWith('/admin') ||
     /^\/meals\/[^/]+\/order\/?$/.test(pathname)
@@ -243,6 +245,13 @@ function DesktopSidebar() {
   const t = useT();
   const { user, familyName } = useApp();
 
+  const prepSubValue =
+    location.pathname === prepRoutes.fridge
+      ? 'fridge'
+      : location.pathname.startsWith('/prep')
+        ? 'prep'
+        : '';
+
   const menuSubValue =
     location.pathname === '/dishes/prep'
       ? 'ready'
@@ -275,6 +284,28 @@ function DesktopSidebar() {
       <LayoutGroup id="desktop-sidebar-nav">
         <nav className="grid gap-1.5">
           {NAV_TABS.map((tab) => {
+            if (tab.to === '/prep') {
+              const active = tab.match(location.pathname);
+              return (
+                <div key={tab.to} data-sidebar-section="prep" className="grid gap-0.5">
+                  <SidebarItem
+                    tab={tab}
+                    active={active}
+                    label={t(tab.labelKey)}
+                  />
+                  <SectionNav
+                    section="prep"
+                    variant="sidebar"
+                    hideParent
+                    open={active}
+                    value={prepSubValue}
+                    onChange={(next) =>
+                      navigate(next === 'fridge' ? prepRoutes.fridge : prepRoutes.prep)
+                    }
+                  />
+                </div>
+              );
+            }
             if (tab.to === '/dishes') {
               const active = tab.match(location.pathname);
               return (

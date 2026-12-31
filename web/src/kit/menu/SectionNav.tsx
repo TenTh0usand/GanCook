@@ -1,6 +1,7 @@
 import { createContext, forwardRef, useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AnimatePresence, LayoutGroup, m, useIsPresent } from 'motion/react';
 import { useKitLocale, useKitMotion } from '../shared';
+import { prepLinks } from '../fridge/types';
 import { Icon } from './Icon';
 import './menu.css';
 
@@ -9,6 +10,7 @@ const links = {
     { id: 'official', zh: '正式菜单', en: 'Main menu' },
     { id: 'ready', zh: '预备菜单', en: 'Practice menu' },
   ],
+  prep: prepLinks,
   stats: [
     { id: 'cooking', zh: '做饭情况', en: 'Cooking' },
     { id: 'dining', zh: '天子食经', en: 'Royal dining' },
@@ -19,7 +21,7 @@ const links = {
 export const ReceiptContext = createContext(0);
 
 export interface SectionNavProps {
-  section: 'menu' | 'stats';
+  section: 'menu' | 'prep' | 'stats';
   value: string;
   onChange: (value: string) => void;
   variant?: 'sidebar' | 'inline';
@@ -44,7 +46,18 @@ export function SectionNav({ section, value, onChange, variant = 'inline', hideP
   }, [hasMatch]);
   const sidebar = variant === 'sidebar';
   const open = controlledOpen !== undefined ? controlledOpen : (!sidebar || expanded);
-  const label = section === 'menu' ? (locale === 'zh' ? '菜单' : 'Dishes') : (locale === 'zh' ? '统计' : 'Stats');
+  const label =
+    section === 'menu'
+      ? locale === 'zh'
+        ? '菜单'
+        : 'Dishes'
+      : section === 'prep'
+        ? locale === 'zh'
+          ? '备菜'
+          : 'Prep'
+        : locale === 'zh'
+          ? '统计'
+          : 'Stats';
   const options = links[section];
   const selected = options.findIndex(option => option.id === value);
 

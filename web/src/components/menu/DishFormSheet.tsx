@@ -30,7 +30,12 @@ import { useI18n } from '@/i18n';
 import { DishPhotoGallery } from '@/kit/dish-photos';
 import type { LivePhoto } from '@/kit/live';
 import { api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import {
+  compressImage,
+  isAndroidMotionPhoto,
+  isUnsupportedContainerImage,
+  tryTranscodeStillToJpeg,
+} from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
 import { EASINGS, useLiveReducedMotion } from '@/lib/motion';
 import type {
@@ -151,6 +156,8 @@ export function DishFormSheet({
   const [galleryMuted, setGalleryMuted] = useState(true);
 
   const [pickedFile, setPickedFile] = useState<File | null>(null);
+  const [pickedIsLive, setPickedIsLive] = useState(false);
+  const [createPhotoInvalid, setCreatePhotoInvalid] = useState<'heic' | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [coverBroken, setCoverBroken] = useState(false);
   const [compressing, setCompressing] = useState(false);
@@ -234,6 +241,8 @@ export function DishFormSheet({
       dish?.photos?.find((p) => p.isCover)?.id ?? dish?.photos?.[0]?.id ?? null,
     );
     setPickedFile(null);
+    setPickedIsLive(false);
+    setCreatePhotoInvalid(null);
     setCoverBroken(false);
     setCompressing(false);
     setSaving(false);
@@ -324,7 +333,20 @@ export function DishFormSheet({
         return false;
       }
       try {
-        const processed = await compressImage(file, {
+        let source = file;
+        if (isUnsupportedContainerImage(file)) {
+          const transcoded = await tryTranscodeStillToJpeg(file);
+          if (!transcoded) {
+            toast.error(
+              locale === 'en'
+                ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+                : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。',
+            );
+            continue;
+          }
+          source = transcoded;
+        }
+        const processed = await compressImage(source, {
           maxSide: 1280,
           preset: 'dish',
         });
@@ -465,13 +487,32 @@ export function DishFormSheet({
   const handlePickFiles = async (files: File[]) => {
     const file = files[0];
     if (!file) return;
+    setCreatePhotoInvalid(null);
     setCompressing(true);
     try {
-      const compressed = await compressImage(file, {
-        maxSide: 1280,
-        preset: 'dish',
-      });
-      setPickedFile(compressed);
+      let source = file;
+      if (isUnsupportedContainerImage(file)) {
+        const transcoded = await tryTranscodeStillToJpeg(file);
+        if (!transcoded) {
+          setCreatePhotoInvalid('heic');
+          toast.error(
+            locale === 'en'
+              ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+              : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。',
+          );
+          return;
+        }
+        source = transcoded;
+      }
+      const isMotion = await isAndroidMotionPhoto(source);
+      const processed = isMotion
+        ? source
+        : await compressImage(source, {
+            maxSide: 1280,
+            preset: 'dish',
+          });
+      setPickedFile(processed);
+      setPickedIsLive(isMotion);
       setCoverBroken(false);
     } catch {
       toast.error(t('photo.err.BAD_FILE'));
@@ -484,8 +525,10 @@ export function DishFormSheet({
     // Only clears an unsaved local file during dish creation; persisted photos
     // must always be removed via DishPhotoGallery's two-step confirmation.
     setCoverBroken(false);
+    setCreatePhotoInvalid(null);
     if (!isEdit && pickedFile) {
       setPickedFile(null);
+      setPickedIsLive(false);
     }
   };
 
@@ -1033,6 +1076,11 @@ export function DishFormSheet({
                         <span className="text-[13px] font-medium">{t('photo.err.BAD_FILE')}</span>
                       </div>
                     )}
+                    {pickedIsLive && (
+                      <span className="pointer-events-none absolute start-2.5 top-2.5 rounded-full bg-hero-dark/75 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-white backdrop-blur-sm">
+                        LIVE
+                      </span>
+                    )}
                     {canEdit && pickedFile && (
                       <button
                         type="button"
@@ -1068,6 +1116,17 @@ export function DishFormSheet({
                   onFiles={(files) => void handlePickFiles(files)}
                   disabled={busy}
                 />
+              )}
+              {createPhotoInvalid === 'heic' && (
+                <p
+                  role="alert"
+                  data-invalid-kind="heic"
+                  className="text-[13px] font-medium text-danger"
+                >
+                  {locale === 'en'
+                    ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+                    : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。'}
+                </p>
               )}
             </div>
           ) : (

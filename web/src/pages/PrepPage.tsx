@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, m, useIsPresent } from 'motion/react';
 import { PageHeader } from '@/components/AppShell';
 import { ChevronDownIcon, PlusIcon, Trash2Icon, useIconHover } from '@/components/icons';
@@ -13,7 +14,10 @@ import {
   useToast,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
+import { classifyPurchase, useFridge } from '@/context/FridgeContext';
 import { useI18n } from '@/i18n';
+import { PurchaseIntake, prepRoutes, type Purchase } from '@/kit/fridge';
+import { SectionNav } from '@/kit/menu';
 import { api } from '@/lib/api';
 import { cn, shiftDateYMD, uploadUrl } from '@/lib/format';
 import { EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
@@ -127,8 +131,10 @@ function PrepInlineConfirmGuard({
 }
 
 export default function PrepPage() {
+  const navigate = useNavigate();
   const { today } = useApp();
   const { locale, t } = useI18n();
+  const { session, appearance, stockedPurchaseIds, intake } = useFridge();
   const toast = useToast();
   const reduce = useLiveReducedMotion();
   const mobPlus = useIconHover<HTMLButtonElement>();
@@ -228,6 +234,32 @@ export default function PrepPage() {
     [selectedDate, locale],
   );
 
+  const boughtPurchases = useMemo<Purchase[]>(() => {
+    if (!data) return [];
+    return data.logs.flatMap((log) =>
+      log.items.flatMap((it, idx) => {
+        if (it.source !== 'bought') return [];
+        const stableKey = it.id || `${idx}:${it.name}`;
+        const purchaseId = JSON.stringify([log.id, stableKey]);
+        const meta = classifyPurchase(it.name, log.date);
+        return [
+          {
+            purchaseId,
+            name: it.name,
+            quantity: it.qty?.trim() || '1 份',
+            sourcePrepDate: log.date,
+            boughtAt: log.date,
+            category: meta.category,
+            zone: meta.zone,
+            stickerKey: meta.stickerKey,
+            expiresAt: meta.expiresAt,
+            stocked: stockedPurchaseIds.has(purchaseId),
+          },
+        ];
+      }),
+    );
+  }, [data, stockedPurchaseIds]);
+
   const isEmpty = !loading && !error && data !== null && groupedLogs.length === 0;
   const dayParts = splitYuanParts(data?.daySpentCents ?? 0);
   const weekParts = splitYuanParts(data?.weekSpentCents ?? 0);
@@ -261,7 +293,18 @@ export default function PrepPage() {
   };
 
   return (
-    <div className="lg:max-w-[780px]">
+    <div className="lg:max-w-[780px] [--fk-bottom:92px] lg:[--fk-bottom:16px]">
+      <div className="mb-3 lg:hidden">
+        <SectionNav
+          section="prep"
+          variant="inline"
+          value="prep"
+          onChange={(next) =>
+            navigate(next === 'fridge' ? prepRoutes.fridge : prepRoutes.prep)
+          }
+        />
+      </div>
+
       {/* Hidden native date picker triggered by "12月 ⌄" subtitle */}
       <input
         ref={dateInputRef}
@@ -635,6 +678,34 @@ export default function PrepPage() {
                   })}
                 </section>
               ))}
+
+              {/* Put Bought Prep Items Straight into Family Fridge */}
+              {boughtPurchases.length > 0 && (
+                <section
+                  className="mt-8 border-t border-hairline pt-6"
+                  data-prep-fridge-intake="true"
+                >
+                  <div className="mb-3 flex items-baseline justify-between gap-2">
+                    <h2 className="text-[20px] font-bold leading-[27px] tracking-[-0.02em] text-ink">
+                      {locale === 'en' ? 'Stock into fridge' : '买回来的食材放进冰箱'}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => navigate(prepRoutes.fridge)}
+                      className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-end px-2 text-[14px] font-medium text-brand-text hover:opacity-80"
+                    >
+                      {locale === 'en' ? 'Open fridge' : '查看冰箱'}
+                    </button>
+                  </div>
+                  <PurchaseIntake
+                    {...appearance}
+                    purchases={boughtPurchases}
+                    session={session}
+                    onIntake={intake}
+                    onHome={() => navigate('/home')}
+                  />
+                </section>
+              )}
             </div>
           )}
           </m.div>

@@ -1,6 +1,7 @@
 import React, { useMemo, useState, type RefObject } from 'react';
 import { RefreshCwIcon } from '@/components/icons';
 import { Button, useToast } from '@/components/ui';
+import { useOptionalFridge } from '@/context/FridgeContext';
 import { useI18n } from '@/i18n';
 import {
   MealPhotoGrid,
@@ -10,7 +11,7 @@ import {
   type PhotoSelection,
 } from '@/kit/meal-live';
 import { ApiError, api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import { compressImage, isAndroidMotionPhoto } from '@/lib/compress-image';
 import type { MealPhotoItem } from '@/lib/types';
 
 const MAX_MEAL_PHOTOS = 60;
@@ -45,6 +46,7 @@ export function MealPhotosSection({
   onPhotoAdded,
 }: MealPhotosSectionProps) {
   const { t } = useI18n();
+  const fridge = useOptionalFridge();
   const toast = useToast();
 
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
@@ -83,15 +85,19 @@ export function MealPhotosSection({
 
     for (let i = 0; i < queue.length; i++) {
       const file = queue[i];
-      setUploadProgress({ current: i + 1, total: queue.length, phase: 'compressing' });
       try {
-        const compressed = await compressImage(file, {
-          maxSide: 2048,
-          maxBytes: 2 * 1024 * 1024,
-          preset: 'photo',
-        });
+        const isMotion = await isAndroidMotionPhoto(file);
+        let prepared = file;
+        if (!isMotion) {
+          setUploadProgress({ current: i + 1, total: queue.length, phase: 'compressing' });
+          prepared = await compressImage(file, {
+            maxSide: 2048,
+            maxBytes: 2 * 1024 * 1024,
+            preset: 'photo',
+          });
+        }
         setUploadProgress({ current: i + 1, total: queue.length, phase: 'uploading' });
-        const { photo } = await api.meals.uploadPhoto(mealId, compressed, 'meal');
+        const { photo } = await api.meals.uploadPhoto(mealId, prepared, 'meal');
         uploadedCount += 1;
         onPhotoAdded?.(photo);
       } catch (err) {
@@ -177,6 +183,7 @@ export function MealPhotosSection({
           multiple
           disabled={!canAdd || Boolean(uploadProgress) || photos.length >= MAX_MEAL_PHOTOS}
           onSelect={handleSelect}
+          onGuide={fridge?.openGuide}
         />
       </div>
 

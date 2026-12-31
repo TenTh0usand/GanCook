@@ -47,7 +47,11 @@ import {
 import { useApp } from '@/context/AppContext';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import {
+  compressImage,
+  isUnsupportedContainerImage,
+  tryTranscodeStillToJpeg,
+} from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
 import { EASINGS, SPRINGS, useLiveReducedMotion } from '@/lib/motion';
 import { MEAL_TYPE_MAP, MEAL_TYPES } from '@/lib/roles';
@@ -574,10 +578,24 @@ export default function AdminPage() {
     const first = files[0];
     if (!first) return;
     try {
-      const compressed = await compressImage(first, {
+      let source = first;
+      if (isUnsupportedContainerImage(first)) {
+        const transcoded = await tryTranscodeStillToJpeg(first);
+        if (!transcoded) {
+          toast.error(
+            locale === 'en'
+              ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+              : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。',
+          );
+          return;
+        }
+        source = transcoded;
+      }
+      const compressed = await compressImage(source, {
         preset: 'dish',
         maxSide: 1280,
         maxBytes: 1.5 * 1024 * 1024,
+        preserveMotionPhoto: false,
       });
       const url = URL.createObjectURL(compressed);
       setFeatPosterPreview((prev) => {

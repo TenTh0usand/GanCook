@@ -177,9 +177,11 @@ export interface DishPhotoItem {
   dishId: string;
   imagePath: string;
   thumbPath: string | null;
+  kind?: 'image' | 'live_photo';
   mediaAssetId: string | null;
   liveVideoPath: string | null;
   liveVideoMime: string | null;
+  liveDurationMs?: number | null;
   isCover: boolean;
   sort: number;
   createdBy: string | null;
@@ -631,4 +633,109 @@ export interface BackupImportResult {
     added?: number;
     skipped?: number;
   };
+}
+
+// ── Fridge / Cold Storage Inventory ──
+
+export type FridgeZone = 'freezer' | 'chilled' | 'crisper' | 'door' | 'pantry';
+
+export type FridgeCategory =
+  | 'vegetable'
+  | 'meat'
+  | 'seafood'
+  | 'fruit'
+  | 'dairy_egg'
+  | 'drink'
+  | 'condiment'
+  | 'cooked'
+  | 'other';
+
+export type FridgeStatus = 'in_stock' | 'consumed' | 'discarded';
+
+export type FridgeSource = 'prep_list' | 'manual' | 'agent_crop' | 'photo';
+
+export type FridgeExpiryState = 'expired' | 'soon' | 'fresh' | 'none';
+
+export type FridgeThemeMode = 'fridge' | 'cold_storage';
+
+export type FridgeViewMode = 'cabinet' | 'list';
+
+export type FridgeAssetMode = 'photo_first' | 'sticker_only';
+
+export interface FridgeItem {
+  id: string;
+  familyId: string;
+  name: string;
+  category: FridgeCategory;
+  zone: FridgeZone;
+  quantity: string;
+  status: FridgeStatus;
+  imagePath: string | null;
+  thumbPath: string | null;
+  mediaAssetId: string | null;
+  stickerKey: string | null;
+  source: FridgeSource;
+  sourcePrepDate: string | null;
+  sourceBatchId: string | null;
+  boughtAt: string;
+  expiresAt: string | null;
+  note: string | null;
+  addedBy: string;
+  addedByName?: string | null;
+  consumedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  daysRemaining: number | null;
+  expiryState: FridgeExpiryState;
+  canDelete?: boolean;
+}
+
+export interface FridgeSummary {
+  totalInStock: number;
+  expiringSoonCount: number;
+  expiredCount: number;
+  consumedTodayCount: number;
+  byZone: Record<FridgeZone, number>;
+}
+
+export interface FridgeListResponse {
+  items: FridgeItem[];
+  summary: FridgeSummary;
+}
+
+export interface CreateFridgeItemInput {
+  name: string;
+  category?: FridgeCategory;
+  zone?: FridgeZone;
+  quantity?: string;
+  status?: FridgeStatus;
+  boughtAt?: string;
+  expiresAt?: string | null;
+  autoEstimateExpiry?: boolean;
+  note?: string | null;
+  source?: FridgeSource;
+  sourcePrepDate?: string | null;
+  sourceBatchId?: string | null;
+  mediaAssetId?: string | null;
+  stickerKey?: string | null;
+  imageBase64?: string | null;
+  image?: File | null;
+}
+
+export interface UpdateFridgeItemInput {
+  name?: string;
+  category?: FridgeCategory;
+  zone?: FridgeZone;
+  quantity?: string;
+  boughtAt?: string;
+  expiresAt?: string | null;
+  clearExpiresAt?: boolean;
+  extendDays?: number;
+  note?: string | null;
+  status?: FridgeStatus;
+  mediaAssetId?: string | null;
+  stickerKey?: string | null;
+  imageBase64?: string | null;
+  image?: File | null;
+  removeImage?: boolean;
 }

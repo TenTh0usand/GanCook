@@ -99,8 +99,20 @@ fn encode_lossy_webp(img: &DynamicImage, quality: f32) -> AppResult<Vec<u8>> {
 }
 
 /// Process dish / avatar / poster / prep images: max 1280px (no upscale), EXIF stripped, lossy WebP q80.
+/// If a >15MB Android Motion Photo reaches a static-only endpoint, gracefully extract its still JPEG first.
 pub fn process_standard_image(input: &[u8]) -> AppResult<Vec<u8>> {
-    let img = decode_image_bytes(input)?;
+    let still_owned;
+    let effective = if input.len() > MAX_IMAGE_UPLOAD_BYTES {
+        if let Some(extracted) = try_extract_android_motion_photo(input) {
+            still_owned = extracted.still_bytes;
+            still_owned.as_slice()
+        } else {
+            input
+        }
+    } else {
+        input
+    };
+    let img = decode_image_bytes(effective)?;
     let resized = resize_down_if_needed(&img, STANDARD_MAX_SIDE);
     encode_lossy_webp(&resized, 80.0)
 }

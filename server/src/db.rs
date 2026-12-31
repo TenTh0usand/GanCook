@@ -524,6 +524,34 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_dish_photos_dish
             ON dish_photos (dish_id, is_cover DESC, sort ASC, created_at ASC);
+
+        -- v4: Family-isolated fridge / cold storage inventory
+        CREATE TABLE IF NOT EXISTS fridge_items (
+            id TEXT PRIMARY KEY NOT NULL,
+            family_id TEXT NOT NULL DEFAULT 'default',
+            name TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'other',
+            zone TEXT NOT NULL DEFAULT 'chilled',
+            quantity TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'in_stock',
+            image_path TEXT,
+            thumb_path TEXT,
+            media_asset_id TEXT,
+            sticker_key TEXT,
+            source TEXT NOT NULL DEFAULT 'manual',
+            source_prep_date TEXT,
+            source_batch_id TEXT,
+            bought_at TEXT NOT NULL,
+            expires_at TEXT,
+            note TEXT,
+            added_by TEXT NOT NULL,
+            consumed_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            FOREIGN KEY (media_asset_id) REFERENCES media_assets(id) ON UPDATE NO ACTION ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_fridge_items_family_status_expires
+            ON fridge_items (family_id, status, expires_at);
         "#,
     )?;
 
@@ -711,6 +739,12 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
         conn.execute("ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER", [])?;
     }
 
+    // v4 additive sticker_key column for upgraded dev/prod DBs that already created fridge_items
+    let fridge_cols = table_columns(conn, "fridge_items")?;
+    if !fridge_cols.contains("sticker_key") {
+        conn.execute("ALTER TABLE fridge_items ADD COLUMN sticker_key TEXT", [])?;
+    }
+
     conn.execute(
         "INSERT OR IGNORE INTO _gancook_v2_migrations (version, applied_at) VALUES (1, ?)",
         params![now_sec()],
@@ -721,6 +755,10 @@ pub fn run_migrations(conn: &Connection) -> AppResult<()> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO _gancook_v2_migrations (version, applied_at) VALUES (3, ?)",
+        params![now_sec()],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO _gancook_v2_migrations (version, applied_at) VALUES (4, ?)",
         params![now_sec()],
     )?;
 
@@ -840,6 +878,13 @@ pub fn get_family_settings(conn: &Connection, default_tz: &str) -> AppResult<Fam
         join_code,
         timezone,
     })
+}
+
+pub fn get_current_family_id(conn: &Connection) -> AppResult<String> {
+    Ok(get_setting(conn, "familyId")?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "default".to_string()))
 }
 
 pub fn schema_version(conn: &Connection) -> i64 {

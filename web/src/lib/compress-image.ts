@@ -4,6 +4,11 @@ export interface CompressOptions {
   maxSide?: number;
   maxBytes?: number;
   preset?: CompressPreset;
+  /**
+   * Preserve Android Motion Photos (embedded MP4 tail) untouched by skipping Canvas re-encoding.
+   * Defaults to `true`. Set to `false` only when the caller explicitly requires static output (e.g. avatar crop).
+   */
+  preserveMotionPhoto?: boolean;
 }
 
 const PRESET_DEFAULTS: Record<CompressPreset, { maxSide: number; maxBytes: number }> = {
@@ -188,6 +193,52 @@ function hasEmbeddedVideoFtypAfterEoi(buf: Uint8Array): boolean {
 }
 
 /**
+ * Returns true if the file is a HEIC/HEIF/AVIF container not decoded by the server `image` crate.
+ */
+export function isUnsupportedContainerImage(file: File): boolean {
+  const type = file.type.toLowerCase();
+  const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() ?? '' : '';
+  return (
+    /^(heic|heif|avif)$/.test(ext) ||
+    type === 'image/heic' ||
+    type === 'image/heif' ||
+    type === 'image/avif'
+  );
+}
+
+/**
+ * Attempt to transcode a browser-decodable still (e.g. HEIC on Safari) to JPEG client-side.
+ * Returns null when the current browser cannot decode it so the caller can show a zero-request error.
+ */
+export async function tryTranscodeStillToJpeg(file: File): Promise<File | null> {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(bitmap, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((res) => resolve(res), 'image/jpeg', 0.92),
+      );
+      if (!blob || !blob.size) return null;
+      const base = stripExt(file.name) || 'photo';
+      return new File([blob], `${base}.jpg`, {
+        type: 'image/jpeg',
+        lastModified: file.lastModified || Date.now(),
+      });
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Detect whether a JPEG file is an Android Motion Photo (Pixel / Xiaomi / Samsung / Huawei / OPPO / vivo)
  * carrying an embedded MP4 tail (via XMP, vendor markers such as Samsung `MotionPhoto_Data`/`SEFT`
  * or Huawei `LIVE_`, or an ISO BMFF `ftyp` video box after primary JPEG EOI `FF D9`).
@@ -199,6 +250,7 @@ export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
   const isJpegLike =
     file.type === 'image/jpeg' ||
     file.type === '' ||
+    file.type === 'application/octet-stream' ||
     lowerName.endsWith('.jpg') ||
     lowerName.endsWith('.jpeg');
   if (!isJpegLike) return false;
@@ -210,13 +262,15 @@ export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
     if (headBuf.length < 4 || headBuf[0] !== 0xff || headBuf[1] !== 0xd8) {
       return false;
     }
-    const headText = decoder.decode(headBuf);
+    const headLower = decoder.decode(headBuf).toLowerCase();
     if (
-      headText.includes('MicroVideoOffset') ||
-      (headText.includes('MotionPhoto') &&
-        (headText.includes('video/mp4') ||
-          headText.includes('video/quicktime') ||
-          headText.includes('Item:Length')))
+      headLower.includes('microvideooffset') ||
+      (headLower.includes('motionphoto') &&
+        (headLower.includes('video/mp4') ||
+          headLower.includes('video/quicktime') ||
+          headLower.includes('item:length') ||
+          headLower.includes('length=') ||
+          headLower.includes('length>')))
     ) {
       return true;
     }
@@ -243,6 +297,7 @@ export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
     }
 
     // Fallback: inspect primary JPEG EOI -> trailing ISO BMFF `ftyp` video box
+    // (covers Xiaomi Ultra HDR GainMap + MotionPhoto and vendor-padded Motion Photos)
     const fullBuf =
       file.size <= headBuf.length
         ? headBuf
@@ -257,7 +312,7 @@ export async function isAndroidMotionPhoto(file: File): Promise<boolean> {
  * Single unified client image compressor.
  * - <= 2MB, maxSide 2048px (photos) or 1280px (dishes & avatars)
  * - WebP with automatic JPEG fallback
- * - Preserves SVG files and Android Motion Photos (embedded MP4) untouched
+ * - Preserves SVG files and Android Motion Photos (embedded MP4) untouched by default
  * - Accepts empty file.type from Mobile Chrome
  * - Never calls crypto.randomUUID() (plain HTTP LAN safe)
  */
@@ -269,6 +324,7 @@ export async function compressImage(
   const defaults = PRESET_DEFAULTS[preset];
   const maxSide = options.maxSide ?? defaults.maxSide;
   const maxBytes = options.maxBytes ?? defaults.maxBytes;
+  const preserveMotionPhoto = options.preserveMotionPhoto ?? true;
 
   // Keep SVG illustrations untouched
   if (
@@ -278,8 +334,8 @@ export async function compressImage(
     return file;
   }
 
-  // Keep Android Motion Photos untouched so server-side zero-FFmpeg splitter extracts the MP4
-  if (await isAndroidMotionPhoto(file)) {
+  // Keep Android Motion Photos untouched unless caller explicitly requests static output
+  if (preserveMotionPhoto && (await isAndroidMotionPhoto(file))) {
     return file;
   }
 

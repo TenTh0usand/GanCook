@@ -18,7 +18,11 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import {
+  compressImage,
+  isUnsupportedContainerImage,
+  tryTranscodeStillToJpeg,
+} from '@/lib/compress-image';
 import { cn, formatCents, uid, uploadUrl } from '@/lib/format';
 import { guessMealType, MEAL_TYPE_MAP, MEAL_TYPES, PREP_SOURCES } from '@/lib/roles';
 import type { MealType, PrepItemEntry, PrepLogItem, PrepSource } from '@/lib/types';
@@ -251,9 +255,23 @@ export function PrepFormSheet({
     if (!file) return;
     setCompressing(true);
     try {
-      const compressed = await compressImage(file, {
+      let source = file;
+      if (isUnsupportedContainerImage(file)) {
+        const transcoded = await tryTranscodeStillToJpeg(file);
+        if (!transcoded) {
+          toast.error(
+            locale === 'en'
+              ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+              : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。',
+          );
+          return;
+        }
+        source = transcoded;
+      }
+      const compressed = await compressImage(source, {
         maxSide: 1280,
         preset: 'dish',
+        preserveMotionPhoto: false,
       });
       setPickedFile(compressed);
       setRemoveImage(false);

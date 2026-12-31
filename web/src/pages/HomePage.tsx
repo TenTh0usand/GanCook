@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRightIcon,
   ChevronRightIcon,
@@ -15,7 +15,9 @@ import { CreateMealSheet } from '@/components/meals/CreateMealSheet';
 import { isDefaultMealTitle } from '@/components/meals/MealDrinksAdapter';
 import { Button, Skeleton } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
+import { useFridge } from '@/context/FridgeContext';
 import { useI18n } from '@/i18n';
+import { FridgeWindow, prepRoutes, useFridgeSession } from '@/kit/fridge';
 import { MealGreeting, MealTitle } from '@/kit/meal';
 import { api } from '@/lib/api';
 import {
@@ -75,8 +77,21 @@ function MealSymbol({ meal }: { meal: MealListItem }) {
 }
 
 export default function HomePage() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { today, timezone, bootstrap } = useApp();
+  const { session, summary, recent, appearance, refresh: refreshFridge } = useFridge();
+  const { arrivals } = useFridgeSession(session);
+  const [arrivalPinnedTop, setArrivalPinnedTop] = useState(
+    () => session.snapshot().arrivals.length > 0,
+  );
   const { locale, t } = useI18n();
+
+  useEffect(() => {
+    if (arrivals.length > 0) {
+      setArrivalPinnedTop(true);
+    }
+  }, [arrivals.length]);
   const heroPlus = useIconHover<HTMLButtonElement>();
   const emptyCtaArrow = useIconHover<HTMLButtonElement>();
   const heroCtaArrow = useIconHover<HTMLAnchorElement>();
@@ -113,7 +128,8 @@ export default function HomePage() {
 
   useEffect(() => {
     void loadHome();
-  }, [loadHome]);
+    void refreshFridge();
+  }, [loadHome, refreshFridge]);
 
   const effectiveToday = serverToday || today;
 
@@ -194,8 +210,31 @@ export default function HomePage() {
     ? formatOrderDeadline(featuredMeal.orderDeadline, t, timezone, effectiveToday)
     : null;
 
+  const fridgeWindowEl = (
+    <FridgeWindow
+      {...appearance}
+      session={session}
+      summary={summary}
+      recent={recent}
+      active={location.pathname === '/home'}
+      onOpen={() => navigate(prepRoutes.fridge)}
+    />
+  );
+
   return (
     <div className="pb-2">
+      {/* When returning from Prep with pending arrivals, elevate FridgeWindow above the fold
+          so the full cabinet, drop landing zone, and "View fridge" pill sit well above the bottom dock. */}
+      {arrivalPinnedTop && (
+        <section
+          className="mb-8 pt-1 lg:mb-8 lg:pt-0"
+          data-home-fridge-section="true"
+          data-home-fridge-pinned="true"
+        >
+          {fridgeWindowEl}
+        </section>
+      )}
+
       {loading ? (
         <div className="space-y-6">
           <Skeleton className="h-[374px] w-full rounded-[32px]" />
@@ -250,7 +289,10 @@ export default function HomePage() {
         <>
           <section
             className={cn(
-              'relative isolate -mx-[20px] -mt-[calc(6px+var(--safe-t))] flex min-h-[calc(374px+var(--safe-t))] flex-col justify-between overflow-hidden rounded-b-[32px] px-5 pt-[calc(14px+var(--safe-t))] pb-7 min-[501px]:mx-0 min-[501px]:mt-0 min-[501px]:rounded-t-[32px] lg:min-h-[396px] lg:px-9 lg:pt-7 lg:pb-9',
+              'relative isolate flex flex-col justify-between overflow-hidden px-5 pb-7 lg:min-h-[396px] lg:px-9 lg:pt-7 lg:pb-9',
+              arrivalPinnedTop
+                ? 'mx-0 mt-0 min-h-[360px] rounded-[32px] pt-5'
+                : '-mx-[20px] -mt-[calc(6px+var(--safe-t))] min-h-[calc(374px+var(--safe-t))] rounded-b-[32px] pt-[calc(14px+var(--safe-t))] min-[501px]:mx-0 min-[501px]:mt-0 min-[501px]:rounded-t-[32px]',
               showPhoto
                 ? 'bg-[#21170e] text-white text-shadow-sm'
                 : 'bg-linear-to-br from-[var(--hero-art-bg)] to-[var(--hero-art-end)] text-[var(--hero-art-ink)]',
@@ -594,7 +636,20 @@ export default function HomePage() {
             </section>
           )}
           </div>
+
+          {/* Family Fridge Window — Normal position below meals when no pending arrival animation */}
+          {!arrivalPinnedTop && (
+            <section className="mt-7 lg:mt-8" data-home-fridge-section="true">
+              {fridgeWindowEl}
+            </section>
+          )}
         </>
+      )}
+
+      {!loading && !error && !featuredMeal && !arrivalPinnedTop && (
+        <section className="mt-7 lg:mt-8" data-home-fridge-section="true">
+          {fridgeWindowEl}
+        </section>
       )}
 
       <CreateMealSheet

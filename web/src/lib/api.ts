@@ -3,6 +3,7 @@ import type {
   BackupImportResult,
   BootstrapData,
   CategoryItem,
+  CreateFridgeItemInput,
   DishItem,
   DishPhotoItem,
   DrinkItem,
@@ -13,6 +14,12 @@ import type {
   DutiesData,
   DutyKind,
   FlavorDimKey,
+  FridgeCategory,
+  FridgeItem,
+  FridgeListResponse,
+  FridgeStatus,
+  FridgeSummary,
+  FridgeZone,
   HealthResponse,
   JournalDetailResponse,
   JournalNoteGroup,
@@ -43,6 +50,7 @@ import type {
   StorageSettingsData,
   StorageTestResult,
   TokenPreset,
+  UpdateFridgeItemInput,
   UserSummary,
 } from './types';
 
@@ -947,6 +955,152 @@ export const api = {
       request<{ ok: boolean }>(`/api/v1/prep/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
+  },
+
+  fridge: {
+    list: (params?: {
+      status?: FridgeStatus | 'all';
+      zone?: FridgeZone;
+      category?: FridgeCategory;
+      expiringSoon?: boolean;
+      q?: string;
+    }) =>
+      request<FridgeListResponse>(
+        `/api/v1/fridge/items${qs({
+          status: params?.status,
+          zone: params?.zone,
+          category: params?.category,
+          expiringSoon: params?.expiringSoon ? '1' : undefined,
+          q: params?.q,
+        })}`,
+      ),
+
+    create: (
+      input: CreateFridgeItemInput,
+      options?: { idempotencyKey?: string },
+    ) => {
+      const headers: Record<string, string> = {};
+      if (options?.idempotencyKey) {
+        headers['Idempotency-Key'] = options.idempotencyKey;
+      }
+      if (input.image) {
+        return api.fridge.upload(input, options);
+      }
+      const { image: _unusedImage, ...payload } = input;
+      return request<{ item: FridgeItem; items: FridgeItem[]; summary: FridgeSummary }>(
+        '/api/v1/fridge/items',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+
+    createBatch: (
+      items: CreateFridgeItemInput[],
+      options?: { idempotencyKey?: string },
+    ) => {
+      const headers: Record<string, string> = {};
+      if (options?.idempotencyKey) {
+        headers['Idempotency-Key'] = options.idempotencyKey;
+      }
+      const sanitized = items.map(({ image: _unusedImage, ...rest }) => rest);
+      return request<{ item: FridgeItem; items: FridgeItem[]; summary: FridgeSummary }>(
+        '/api/v1/fridge/items',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ items: sanitized }),
+        },
+      );
+    },
+
+    upload: (
+      input: Omit<CreateFridgeItemInput, 'image'> & {
+        file?: File | null;
+        image?: File | null;
+      },
+      options?: { idempotencyKey?: string },
+    ) => {
+      const fd = new FormData();
+      fd.set('name', input.name);
+      if (input.category) fd.set('category', input.category);
+      if (input.zone) fd.set('zone', input.zone);
+      if (input.quantity !== undefined) fd.set('quantity', input.quantity);
+      if (input.status) fd.set('status', input.status);
+      if (input.boughtAt) fd.set('boughtAt', input.boughtAt);
+      if (input.expiresAt !== undefined && input.expiresAt !== null) {
+        fd.set('expiresAt', input.expiresAt);
+      }
+      if (input.autoEstimateExpiry !== undefined) {
+        fd.set('autoEstimateExpiry', input.autoEstimateExpiry ? '1' : '0');
+      }
+      if (input.note !== undefined && input.note !== null) fd.set('note', input.note);
+      if (input.source) fd.set('source', input.source);
+      if (input.sourcePrepDate) fd.set('sourcePrepDate', input.sourcePrepDate);
+      if (input.sourceBatchId) fd.set('sourceBatchId', input.sourceBatchId);
+      if (input.mediaAssetId) fd.set('mediaAssetId', input.mediaAssetId);
+      if (input.stickerKey) fd.set('stickerKey', input.stickerKey);
+      const file = input.file ?? input.image;
+      if (file) fd.set('file', file);
+      const headers: Record<string, string> = {};
+      if (options?.idempotencyKey) {
+        headers['Idempotency-Key'] = options.idempotencyKey;
+      }
+      return request<{ item: FridgeItem; items: FridgeItem[]; summary: FridgeSummary }>(
+        '/api/v1/fridge/items',
+        {
+          method: 'POST',
+          headers,
+          body: fd,
+        },
+      );
+    },
+
+    update: (id: string, input: UpdateFridgeItemInput) => {
+      const url = `/api/v1/fridge/items/${encodeURIComponent(id)}`;
+      if (input.image) {
+        const fd = new FormData();
+        if (input.name !== undefined) fd.set('name', input.name);
+        if (input.category !== undefined) fd.set('category', input.category);
+        if (input.zone !== undefined) fd.set('zone', input.zone);
+        if (input.quantity !== undefined) fd.set('quantity', input.quantity);
+        if (input.boughtAt !== undefined) fd.set('boughtAt', input.boughtAt);
+        if (input.expiresAt !== undefined) fd.set('expiresAt', input.expiresAt ?? '');
+        if (input.clearExpiresAt !== undefined) {
+          fd.set('clearExpiresAt', input.clearExpiresAt ? '1' : '0');
+        }
+        if (input.extendDays !== undefined) fd.set('extendDays', String(input.extendDays));
+        if (input.note !== undefined) fd.set('note', input.note ?? '');
+        if (input.status !== undefined) fd.set('status', input.status);
+        if (input.mediaAssetId !== undefined && input.mediaAssetId !== null) {
+          fd.set('mediaAssetId', input.mediaAssetId);
+        }
+        if (input.stickerKey !== undefined) fd.set('stickerKey', input.stickerKey ?? '');
+        if (input.removeImage !== undefined) {
+          fd.set('removeImage', input.removeImage ? '1' : '0');
+        }
+        fd.set('file', input.image);
+        return request<{ item: FridgeItem; summary: FridgeSummary }>(url, {
+          method: 'PATCH',
+          body: fd,
+        });
+      }
+      const { image: _unusedImage, ...payload } = input;
+      return request<{ item: FridgeItem; summary: FridgeSummary }>(url, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    remove: (id: string) =>
+      request<{ ok: boolean; summary: FridgeSummary }>(
+        `/api/v1/fridge/items/${encodeURIComponent(id)}`,
+        {
+          method: 'DELETE',
+        },
+      ),
   },
 
   duties: {

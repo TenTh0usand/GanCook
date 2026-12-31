@@ -276,3 +276,22 @@
 - `GET /api/admin/export?kind=full|dishes` (Admin, also aliased at `/api/v1/admin/export`) -> `application/json` download (`gancook-backup` v1 compatible)
 - `POST /api/admin/import` (Admin, also aliased at `/api/v1/admin/import`, multipart `file` up to 100MB) -> `{ ok: true, summary: {...} }`
 - `GET /api/uploads/*path` (Public or Auth-compatible; serves local file with immutable cache, or S3 302 / signed proxy)
+
+---
+
+## 8. Fridge / Cold Storage Inventory (`/api/v1/fridge/*` & MCP)
+- `GET /api/v1/fridge/items` (Auth; Token requires `read:prep` or `read:meals` — satisfied by `read:all`)
+  - Query: `status?: "all" | "in_stock" | "consumed" | "discarded"` (default `"in_stock"`), `zone?: "freezer" | "chilled" | "crisper" | "door" | "pantry"`, `category?: "vegetable" | "meat" | "seafood" | "fruit" | "dairy_egg" | "drink" | "condiment" | "cooked" | "other"`, `expiringSoon?: "1" | "true"`, `q?: string`
+  - Response `200`: `{ items: FridgeItem[], summary: FridgeSummary }`
+    - Each `FridgeItem` includes `stickerKey: string | null`, `daysRemaining: number | null`, `expiryState: "expired" | "soon" | "fresh" | "none"`, `canDelete: boolean`.
+    - `FridgeSummary`: `{ totalInStock, expiringSoonCount, expiredCount, consumedTodayCount, byZone: { freezer, chilled, crisper, door, pantry } }` (always computed across the entire current family).
+- `POST /api/v1/fridge/items` (Auth; Token requires `write:prep`, `write:prep_menu`, or `write:meals:manage`; 40MB body limit; supports `Idempotency-Key`)
+  - Accepts `application/json` (bare single `{ name, ... }`, wrapped `{ item: {...} }`, or batch `{ items: [...] }` up to 50 items — `>50` returns `400 TOO_MANY_ITEMS`) OR `multipart/form-data` (form fields + optional `file`/`image` WebP+thumb pipeline).
+  - Supports `stickerKey` (optional, <= 40 chars), `mediaAssetId`, `imageBase64`, and automatic shelf-life estimation when `expiresAt` is omitted and `autoEstimateExpiry !== false`.
+  - Response `201`: `{ items: FridgeItem[], item: FridgeItem, summary: FridgeSummary }`
+- `PATCH /api/v1/fridge/items/:id` (Auth; Token requires `write:prep`, `write:prep_menu`, or `write:meals:manage`; 40MB body limit; supports JSON or `multipart/form-data`)
+  - Partial update of `name`, `category`, `zone`, `quantity`, `boughtAt`, `expiresAt` (`""` or `clearExpiresAt: true` clears), `extendDays` (extends from `max(today, expiresAt)`), `note`, `status` (maintains `consumedAt`), `stickerKey` (`""`/`null` clears), `mediaAssetId`, `imageBase64`, `removeImage`, or multipart `file`/`image`.
+  - Response `200`: `{ item: FridgeItem, summary: FridgeSummary }`
+- `DELETE /api/v1/fridge/items/:id` (Auth; Session owner/admin or Token `delete:own_recent` within 24h; protects shared `media_assets` & other references)
+  - Response `200`: `{ ok: true, summary: FridgeSummary }`
+- **MCP Tools (`/api/mcp`)**: `list_fridge_items`, `batch_add_fridge_items`, `update_fridge_item` (24 tools total).

@@ -1,6 +1,7 @@
 const paths = {
   menu: 'M4 3v5a3 3 0 0 0 6 0V3M7 3v18m11-18c-3 2-4 6-4 10h4m0-10v18',
   stats: 'M4 20h16M6 16V9m6 7V4m6 12v-5',
+  prep: 'M3 10h18l-2 10H5ZM7 10l3-7m7 7-3-7M10 14v2m4-2v2',
   down: 'm6 9 6 6 6-6',
   check: 'm4 12 5 5L20 6',
   search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15 15l6 6',

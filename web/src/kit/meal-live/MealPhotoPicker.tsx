@@ -11,6 +11,7 @@ export interface MealPhotoPickerProps {
   disabled?: boolean
   multiple?: boolean
   onSelect: (selection: PhotoSelection) => Promise<void>
+  onGuide?: () => void
 }
 
 interface TriggerProps {
@@ -91,10 +92,10 @@ function valid(file: File, kind: 'photo' | 'still' | 'movie') {
   if (isUnsupportedContainerImage(file)) return false
   if (!unknown && !type.startsWith('image/')) return false
   return /^(jpe?g|png|webp|gif|bmp)$/.test(ext) ||
-    (!ext && /^image\/(jpeg|png|webp|gif|bmp)$/.test(type))
+    /^image\/(jpeg|png|webp|gif|bmp)$/.test(type)
 }
 
-export function MealPhotoPicker({ disabled = false, multiple = true, onSelect }: MealPhotoPickerProps) {
+export function MealPhotoPicker({ disabled = false, multiple = true, onSelect, onGuide }: MealPhotoPickerProps) {
   const en = useKitLocale() === 'en'
   const reduce = useKitMotion()
   const panel = useId()
@@ -110,9 +111,14 @@ export function MealPhotoPicker({ disabled = false, multiple = true, onSelect }:
   const busy = disabled || pending
   const cameraLabel = en ? 'Camera' : '拍照'
   const albumLabel = en ? 'Add from album' : '从相册添加'
-  const regularLabel = en ? 'Regular photos' : '普通照片'
-  const androidLabel = en ? 'Android motion original' : 'Android 动态原图'
+  const regularLabel = en ? 'Photos / Motion Photos' : '照片 / 实况原图'
+  const regularHint = en
+    ? 'Auto-detects Android Motion Photo originals'
+    : '支持静态照片与安卓实况原图自动识别'
   const pairLabel = en ? 'iPhone live pair' : 'iPhone 实况配对'
+  const pairHint = en
+    ? 'Pair JPG/PNG still with MOV/MP4'
+    : '静图 + MOV/MP4 配对上传'
   const cancelLabel = en ? 'Cancel' : '取消'
   const retryLabel = en ? 'Retry' : '重试'
 
@@ -285,19 +291,29 @@ export function MealPhotoPicker({ disabled = false, multiple = true, onSelect }:
         }}>
         <Mark name="album" />{albumLabel}
       </button>
+      {onGuide && (
+        <button
+          type="button"
+          data-meal-upload-guide="true"
+          aria-label={en ? 'Upload guide' : '上传指南'}
+          onClick={onGuide}
+        >
+          {en ? 'Guide' : '上传指南'}
+        </button>
+      )}
     </div>
     {mode !== 'closed' && <div className="gml-options" id={panel} role="group"
       aria-label={mode === 'pair' ? pairLabel : albumLabel} key={mode}>
       {mode === 'choice' ? <>
         <Trigger label={regularLabel} accept={stillTypes} multiple={multiple}
           disabled={busy} onFiles={files => void select(files, 'photo')}>
-          <Mark name="album" />{regularLabel}
-        </Trigger>
-        <Trigger label={androidLabel} accept={stillTypes} disabled={busy} onFiles={files => void select(files, 'android')}>
-          <Mark name="movie" /><span>{androidLabel}<small>{en ? 'Choose the original JPG file' : '请选择未编辑的原图文件'}</small></span>
+          <Mark name="album" />
+          <span>{regularLabel}<small>{regularHint}</small></span>
         </Trigger>
         <button type="button" disabled={busy} onClick={() => setMode('pair')}>
-          <Mark name="add" />{pairLabel}<Mark name="next" size={15} />
+          <Mark name="add" />
+          <span>{pairLabel}<small>{pairHint}</small></span>
+          <Mark name="next" size={15} />
         </button>
       </> : <>
         <strong>{pairLabel}</strong>
@@ -317,8 +333,8 @@ export function MealPhotoPicker({ disabled = false, multiple = true, onSelect }:
     {invalid && <p className="gml-error" role="alert" data-invalid-kind={invalid}>
       {invalid === 'heic'
         ? (en
-            ? 'HEIC/HEIF originals are not supported directly. Please convert to JPG or PNG before pairing with MOV/MP4.'
-            : '暂不支持直接上传 HEIC/HEIF 原图，请先转为 JPG/PNG 后再配对 MOV/MP4 上传。')
+            ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+            : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。')
         : invalid === 'movie'
           ? (en ? 'Choose a non-empty MOV or MP4.' : '请选择非空的 MOV 或 MP4 视频。')
           : invalid === 'still'

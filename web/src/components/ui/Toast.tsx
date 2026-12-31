@@ -184,7 +184,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           pausedRef.current = false;
         }}
         className="pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center gap-2 px-4"
-        style={{ bottom: 'calc(var(--dock-h) + var(--safe-b) + 20px)' }}
+        style={{ bottom: 'calc(var(--dock-h) + var(--safe-b) + var(--toast-extra-b, 0px) + 20px)' }}
       >
         <AnimatePresence initial={false}>
           {toasts.map((item) => (

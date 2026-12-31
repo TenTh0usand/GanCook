@@ -1759,7 +1759,7 @@ async fn phase2_native_streamable_http_mcp_flow() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(ping_res["result"], json!({}));
 
-    // 4. tools/list -> 21 cohesive tools (10 base + 9 prep/drinks/journals + 2 meal photo/detail)
+    // 4. tools/list -> 24 cohesive tools (10 base + 9 prep/drinks/journals + 2 meal photo/detail + 3 fridge)
     let (st, _, list_res) = send_json(
         &app,
         Method::POST,
@@ -1771,7 +1771,7 @@ async fn phase2_native_streamable_http_mcp_flow() {
     .await;
     assert_eq!(st, StatusCode::OK);
     let tools = list_res["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 21);
+    assert_eq!(tools.len(), 24);
 
     // 5. tools/call: batch_create_dishes + search_dishes
     let (st, _, batch_mcp) = send_json(
@@ -3398,6 +3398,9 @@ async fn mcp_prep_drinks_journals_tools_end_to_end() {
         "list_journals",
         "create_journal",
         "update_journal",
+        "list_fridge_items",
+        "batch_add_fridge_items",
+        "update_fridge_item",
     ] {
         assert!(tool_names.contains(&expected), "missing MCP tool {expected}");
     }
@@ -5145,4 +5148,1073 @@ async fn journals_dish_limit_50_tag_case_normalization_and_date_ordered_paginati
         assert_eq!(st, StatusCode::OK);
         assert_eq!(by_tag["total"], 2);
     }
+}
+
+#[tokio::test]
+async fn dish_create_update_and_multi_photo_auto_unpack_android_motion_photo() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state);
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({
+            "familyName": "菜品实况测试家",
+            "name": "主厨",
+            "pin": "444444"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // 1. Create a dish with a single-file Android Motion Photo (MVIMG) -> auto-unpacks into media_assets
+    let mp4_create = make_synthetic_mp4(3072, b"mp42");
+    let motion_create = make_android_motion_photo_jpeg(&mp4_create);
+    let b_create = "----DishCreateMotionPhoto";
+    let req_create = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/dishes")
+        .header(COOKIE, &cookie)
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={b_create}"),
+        )
+        .body(Body::from(build_multi_file_multipart(
+            b_create,
+            &[
+                ("name", "实况红烧排骨"),
+                ("category", "meat"),
+                ("durationMs", "1850"),
+            ],
+            &[("image", "MVIMG_20261231_01.jpg", Some("image/jpeg"), &motion_create)],
+        )))
+        .unwrap();
+    let (st, _, raw_create) = send_raw(&app, req_create).await;
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "dish create failed: {}",
+        String::from_utf8_lossy(&raw_create)
+    );
+    let created: Value = serde_json::from_slice(&raw_create).unwrap();
+    let dish_id = created["dish"]["id"].as_str().unwrap().to_string();
+    let cover_image = created["dish"]["imagePath"].as_str().unwrap();
+    assert!(
+        cover_image.ends_with(".webp"),
+        "dishes.image_path must remain static webp cover: {cover_image}"
+    );
+    let created_photos = created["dish"]["photos"].as_array().unwrap();
+    assert_eq!(created_photos.len(), 1);
+    assert_eq!(created_photos[0]["kind"], "live_photo");
+    assert!(created_photos[0]["mediaAssetId"].as_str().is_some());
+    assert_eq!(created_photos[0]["liveVideoMime"], "video/mp4");
+    assert_eq!(created_photos[0]["liveDurationMs"], 1850);
+    let create_video_path = created_photos[0]["liveVideoPath"].as_str().unwrap().to_string();
+    assert!(create_video_path.ends_with(".mp4"));
+
+    // 2. Append a Xiaomi Ultra HDR GainMap Motion Photo via POST /api/v1/dishes/{id}/photos
+    let primary_jpg = make_tiny_jpeg();
+    let gainmap_jpg = make_tiny_jpeg();
+    let mp4_ultra = make_synthetic_mp4(4096, b"isom");
+    let xmp_ultra = format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/">
+          <Container:Directory><rdf:Seq>
+            <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary" Item:Length="0" Item:Padding="0"/></rdf:li>
+            <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="GainMap" Item:Length="{}" Item:Padding="0"/></rdf:li>
+            <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="{}" Item:Padding="0"/></rdf:li>
+          </rdf:Seq></Container:Directory>
+        </rdf:Description></rdf:RDF></x:xmpmeta>"#,
+        gainmap_jpg.len(),
+        mp4_ultra.len()
+    );
+    let mut xmp_payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    xmp_payload.extend_from_slice(xmp_ultra.as_bytes());
+    let seg_len = (xmp_payload.len() + 2) as u16;
+    let mut ultra_blob = Vec::new();
+    ultra_blob.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1]);
+    ultra_blob.extend_from_slice(&seg_len.to_be_bytes());
+    ultra_blob.extend_from_slice(&xmp_payload);
+    ultra_blob.extend_from_slice(&primary_jpg[2..]);
+    ultra_blob.extend_from_slice(&gainmap_jpg);
+    ultra_blob.extend_from_slice(&mp4_ultra);
+
+    let b_add_live = "----DishPhotoAddLive";
+    let req_add_live = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/dishes/{dish_id}/photos"))
+        .header(COOKIE, &cookie)
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={b_add_live}"),
+        )
+        .body(Body::from(build_multi_file_multipart(
+            b_add_live,
+            &[("liveDurationMs", "2400")],
+            &[("image", "MVIMG_XIAOMI_ULTRA.jpg", Some("image/jpeg"), &ultra_blob)],
+        )))
+        .unwrap();
+    let (st, _, raw_add_live) = send_raw(&app, req_add_live).await;
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "add live dish photo failed: {}",
+        String::from_utf8_lossy(&raw_add_live)
+    );
+    let add_live: Value = serde_json::from_slice(&raw_add_live).unwrap();
+    assert_eq!(add_live["photo"]["kind"], "live_photo");
+    assert!(add_live["photo"]["mediaAssetId"].as_str().is_some());
+    assert_eq!(add_live["photo"]["liveVideoMime"], "video/mp4");
+    assert_eq!(add_live["photo"]["liveDurationMs"], 2400);
+    let ultra_video_path = add_live["photo"]["liveVideoPath"].as_str().unwrap().to_string();
+    assert!(ultra_video_path.ends_with(".mp4"));
+
+    // Verify HTTP 206 Partial Content streaming on extracted dish live photo video
+    let (st, hdrs, slice) = send_raw(
+        &app,
+        Request::builder()
+            .method(Method::GET)
+            .uri(format!("/api/uploads/{ultra_video_path}"))
+            .header(COOKIE, &cookie)
+            .header("range", "bytes=0-511")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        hdrs.get("content-range").and_then(|v| v.to_str().ok()),
+        Some("bytes 0-511/4096")
+    );
+    assert_eq!(slice.as_slice(), &mp4_ultra[0..512]);
+
+    // 3. Append a pure static JPEG via POST /api/v1/dishes/{id}/photos -> kind == "image", NO live fields
+    let static_jpg = make_tiny_jpeg();
+    let b_add_static = "----DishPhotoAddStatic";
+    let req_add_static = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/dishes/{dish_id}/photos"))
+        .header(COOKIE, &cookie)
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={b_add_static}"),
+        )
+        .body(Body::from(build_multi_file_multipart(
+            b_add_static,
+            &[],
+            &[("image", "static_dish.jpg", Some("image/jpeg"), &static_jpg)],
+        )))
+        .unwrap();
+    let (st, _, raw_add_static) = send_raw(&app, req_add_static).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let add_static: Value = serde_json::from_slice(&raw_add_static).unwrap();
+    assert_eq!(add_static["photo"]["kind"], "image");
+    assert!(add_static["photo"]["mediaAssetId"].is_null());
+    assert!(add_static["photo"]["liveVideoPath"].is_null());
+    assert!(add_static["photo"]["liveVideoMime"].is_null());
+
+    // 4. Update dish with Samsung MotionPhoto_Data + SEFT trailer -> cover dish_photos updated to new live_photo
+    let mp4_samsung = make_synthetic_mp4(2560, b"mp42");
+    let mut samsung_blob = make_tiny_jpeg();
+    samsung_blob.extend_from_slice(b"MotionPhoto_Data");
+    samsung_blob.extend_from_slice(&mp4_samsung);
+    samsung_blob.extend_from_slice(b"SEFT_FOOTER_1234");
+    let b_upd = "----DishUpdateMotionPhoto";
+    let req_upd = Request::builder()
+        .method(Method::PUT)
+        .uri(format!("/api/v1/dishes/{dish_id}"))
+        .header(COOKIE, &cookie)
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={b_upd}"),
+        )
+        .body(Body::from(build_multi_file_multipart(
+            b_upd,
+            &[("name", "实况红烧排骨·升级")],
+            &[("image", "20261231_samsung.jpg", Some("image/jpeg"), &samsung_blob)],
+        )))
+        .unwrap();
+    let (st, _, raw_upd) = send_raw(&app, req_upd).await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "dish update failed: {}",
+        String::from_utf8_lossy(&raw_upd)
+    );
+    let updated: Value = serde_json::from_slice(&raw_upd).unwrap();
+    let upd_photos = updated["dish"]["photos"].as_array().unwrap();
+    assert_eq!(upd_photos.len(), 3);
+    assert_eq!(upd_photos[0]["isCover"], true);
+    assert_eq!(upd_photos[0]["kind"], "live_photo");
+    let upd_video = upd_photos[0]["liveVideoPath"].as_str().unwrap();
+    assert_ne!(upd_video, create_video_path);
+
+    // 5. GET /api/v1/menu hydrates all 3 photos (2 live_photo + 1 static image) accurately
+    let (st, _, menu_res) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/menu?stage=formal",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let dish_entry = menu_res["dishes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == dish_id)
+        .expect("dish in menu");
+    let hydrated = dish_entry["photos"].as_array().unwrap();
+    assert_eq!(hydrated.len(), 3);
+    assert_eq!(
+        hydrated.iter().filter(|p| p["kind"] == "live_photo").count(),
+        2
+    );
+    assert_eq!(hydrated.iter().filter(|p| p["kind"] == "image").count(), 1);
+}
+
+// ── Test 28: v3 -> v4 lossless idempotent migration for fridge_items ──
+
+#[test]
+fn fridge_migration_v3_to_v4_lossless_and_idempotent() {
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("app.db");
+
+    // Simulate an existing production v3 database (has _gancook_v2_migrations=1..3, no fridge_items yet)
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        gancook_server::db::run_migrations(&conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS fridge_items;
+             DELETE FROM _gancook_v2_migrations WHERE version >= 4;
+             INSERT INTO users (id, name, password_hash, is_admin)
+                 VALUES ('u-v3', '老妈', '$2b$10$legacyhashplaceholder000000000000000000000000000000000', 1);
+             INSERT INTO dishes (id, name, category, created_by)
+                 VALUES ('d-v3', '清蒸鲈鱼', 'meat', 'u-v3');",
+        )
+        .unwrap();
+    }
+
+    // Upgrade via init_db -> v4 migration creates fridge_items + index without losing v3 data
+    let pool = init_db(&db_path).expect("upgrade v3 to v4");
+    let conn = pool.get().unwrap();
+
+    let v4_applied: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM _gancook_v2_migrations WHERE version = 4)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(v4_applied, "migration version 4 should be recorded");
+
+    let has_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='fridge_items')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(has_table, "fridge_items table should exist");
+
+    let has_index: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_fridge_items_family_status_expires')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(has_index, "composite fridge index should exist");
+
+    // Verify sticker_key column exists
+    let mut stmt = conn.prepare("PRAGMA table_info(fridge_items)").unwrap();
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(cols.contains(&"sticker_key".to_string()));
+    assert!(cols.contains(&"family_id".to_string()));
+
+    // Verify pre-existing v3 rows survived untouched
+    let dish_name: String = conn
+        .query_row("SELECT name FROM dishes WHERE id = 'd-v3'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(dish_name, "清蒸鲈鱼");
+
+    // Running migrations a second time must remain completely idempotent
+    gancook_server::db::run_migrations(&conn).expect("idempotent re-run");
+}
+
+// ── Test 29: Fridge REST full lifecycle (batch limit, auto-expiry, images, sorting, summary, PATCH, DELETE shared media safety) ──
+
+#[tokio::test]
+async fn fridge_rest_crud_batch_expiry_sorting_images_and_shared_media_safety() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state.clone());
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({ "familyName": "鲜味冰箱", "name": "大厨", "pin": "123456" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // Issue readonly & recorder tokens
+    let (st, _, ro_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/me/tokens",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "Readonly", "preset": "readonly" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let ro_token = ro_res["token"].as_str().unwrap().to_string();
+
+    // Readonly can list, cannot create
+    let (st, _, empty_list) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/fridge/items",
+        None,
+        Some(&ro_token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(empty_list["items"].as_array().unwrap().len(), 0);
+    assert_eq!(empty_list["summary"]["totalInStock"], 0);
+
+    let (st, _, deny_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/fridge/items",
+        None,
+        Some(&ro_token),
+        Some(json!({ "name": "鸡蛋" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(deny_res["error"]["code"], "TOKEN_SCOPE_DENIED");
+
+    // 1. Batch limit: 51 items MUST fail with 400 TOO_MANY_ITEMS (never silently truncate)
+    let too_many: Vec<Value> = (0..51)
+        .map(|i| json!({ "name": format!("食材{i}") }))
+        .collect();
+    let (st, _, err_51) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/fridge/items",
+        Some(&cookie),
+        None,
+        Some(json!({ "items": too_many })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err_51["error"]["code"], "TOO_MANY_ITEMS");
+
+    // Verify invalid stickerKey (>40 chars) is rejected
+    let (st, _, err_stk) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/fridge/items",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "西红柿", "stickerKey": "a".repeat(41) })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(err_stk["error"]["code"], "INVALID_STICKER_KEY");
+
+    // 2. Auto-estimated default shelf life by zone & category
+    let today = gancook_server::time_util::unix_to_local_date(now_sec(), "Asia/Shanghai");
+    let add_d = |d: i64| gancook_server::time_util::add_days(&today, d).unwrap();
+
+    let (st, _, auto_batch) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/fridge/items",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "items": [
+                { "name": "冻肥牛", "category": "meat", "zone": "freezer", "quantity": "500g", "stickerKey": "beef_slice" },
+                { "name": "上海青", "category": "vegetable", "zone": "crisper", "quantity": "2 把" },
+                { "name": "基围虾", "category": "seafood", "zone": "chilled", "quantity": "1 斤" },
+                { "name": "草莓", "category": "fruit", "zone": "crisper" },
+                { "name": "鲜牛奶", "category": "dairy_egg", "zone": "door" },
+                { "name": "剩红烧肉", "category": "cooked", "zone": "chilled" },
+                { "name": "气泡水", "category": "drink", "zone": "door" },
+                { "name": "生抽", "category": "condiment", "zone": "door" },
+                { "name": "干香菇", "category": "other", "zone": "pantry" },
+                { "name": "神秘食材", "category": "other", "zone": "chilled", "autoEstimateExpiry": false }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let created = auto_batch["items"].as_array().unwrap();
+    assert_eq!(created.len(), 10);
+    assert_eq!(auto_batch["item"]["id"], created[0]["id"]);
+    assert_eq!(created[0]["expiresAt"], add_d(30));
+    assert_eq!(created[0]["stickerKey"], "beef_slice");
+    assert_eq!(created[1]["expiresAt"], add_d(3));
+    assert_eq!(created[1]["stickerKey"], Value::Null);
+    assert_eq!(created[2]["expiresAt"], add_d(2));
+    assert_eq!(created[3]["expiresAt"], add_d(5));
+    assert_eq!(created[4]["expiresAt"], add_d(7));
+    assert_eq!(created[5]["expiresAt"], add_d(2));
+    assert_eq!(created[6]["expiresAt"], add_d(14));
+    assert_eq!(created[7]["expiresAt"], add_d(90));
+    assert_eq!(created[8]["expiresAt"], add_d(90));
+    assert_eq!(created[9]["expiresAt"], Value::Null);
+    assert_eq!(created[9]["daysRemaining"], Value::Null);
+    assert_eq!(created[9]["expiryState"], "none");
+
+    // 3. Idempotency-Key protection on POST /api/v1/fridge/items
+    let idem_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/fridge/items")
+        .header(COOKIE, &cookie)
+        .header(CONTENT_TYPE, "application/json")
+        .header("idempotency-key", "fridge-idem-batch-1")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "item": {
+                    "name": "过期酸奶",
+                    "category": "dairy_egg",
+                    "zone": "chilled",
+                    "expiresAt": add_d(-2),
+                    "note": "记得扔掉"
+                }
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    let (st1, hdrs1, raw1) = send_raw(&app, idem_req).await;
+    assert_eq!(st1, StatusCode::CREATED);
+    assert!(hdrs1.get("x-idempotency-replayed").is_none());
+    let body1: Value = serde_json::from_slice(&raw1).unwrap();
+    let expired_id = body1["item"]["id"].as_str().unwrap().to_string();
+    assert_eq!(body1["item"]["daysRemaining"], -2);
+    assert_eq!(body1["item"]["expiryState"], "expired");
+
+    let idem_req_2 = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/fridge/items")
+        .header(COOKIE, &cookie)
+        .header(CONTENT_TYPE, "application/json")
+        .header("idempotency-key", "fridge-idem-batch-1")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "name": "过期酸奶" })).unwrap(),
+        ))
+        .unwrap();
+    let (st2, hdrs2, raw2) = send_raw(&app, idem_req_2).await;
+    assert_eq!(st2, StatusCode::CREATED);
+    assert_eq!(
+        hdrs2
+            .get("x-idempotency-replayed")
+            .and_then(|v| v.to_str().ok()),
+        Some("true")
+    );
+    let body2: Value = serde_json::from_slice(&raw2).unwrap();
+    assert_eq!(body2["item"]["id"], expired_id);
+
+    // 4. Upload images via imageBase64, multipart/form-data, and shared mediaAssetId
+    let png = make_tiny_png();
+    let png_b64 = BASE64_STD.encode(&png);
+    let (st, _, b64_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/fridge/items",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "name": "小番茄",
+            "category": "fruit",
+            "zone": "crisper",
+            "source": "agent_crop",
+            "imageBase64": format!("data:image/png;base64,{png_b64}")
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let b64_item_id = b64_res["item"]["id"].as_str().unwrap().to_string();
+    let b64_img_path = b64_res["item"]["imagePath"].as_str().unwrap().to_string();
+    let b64_thumb_path = b64_res["item"]["thumbPath"].as_str().unwrap().to_string();
+    assert!(b64_img_path.starts_with("fridge/"));
+    assert!(b64_thumb_path.starts_with("fridge/"));
+    assert!(state.config.upload_dir.join(&b64_img_path).exists());
+    assert!(state.config.upload_dir.join(&b64_thumb_path).exists());
+
+    // Multipart upload with stickerKey
+    let b_mp = "----FridgeMultipartBoundary";
+    let mp_body = build_multipart_body(
+        b_mp,
+        &[
+            ("name", "西蓝花"),
+            ("category", "vegetable"),
+            ("zone", "crisper"),
+            ("quantity", "1 颗"),
+            ("stickerKey", "broccoli"),
+            ("source", "photo"),
+        ],
+        Some(("file", "broccoli.png", Some("image/png"), &png)),
+    );
+    let mp_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/fridge/items")
+        .header(COOKIE, &cookie)
+        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={b_mp}"))
+        .body(Body::from(mp_body))
+        .unwrap();
+    let (st, _, mp_raw) = send_raw(&app, mp_req).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let mp_json: Value = serde_json::from_slice(&mp_raw).unwrap();
+    assert_eq!(mp_json["item"]["stickerKey"], "broccoli");
+    assert!(mp_json["item"]["imagePath"]
+        .as_str()
+        .unwrap()
+        .starts_with("fridge/"));
+
+    // Shared mediaAssetId
+    let b_media = "----FridgeSharedMedia";
+    let media_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/media")
+        .header(COOKIE, &cookie)
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={b_media}"),
+        )
+        .body(Body::from(build_multipart_body(
+            b_media,
+            &[],
+            Some(("image", "shared.png", Some("image/png"), &png)),
+        )))
+        .unwrap();
+    let (st, _, media_raw) = send_raw(&app, media_req).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let media_json: Value = serde_json::from_slice(&media_raw).unwrap();
+    let shared_media_id = media_json["media"]["id"].as_str().unwrap().to_string();
+    let shared_media_path = media_json["media"]["imagePath"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st, _, shared_item_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/fridge/items",
+        Some(&cookie),
+        None,
+        Some(json!({
+            "name": "共享媒体的三文鱼",
+            "category": "seafood",
+            "zone": "chilled",
+            "mediaAssetId": shared_media_id
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let shared_fridge_id = shared_item_res["item"]["id"].as_str().unwrap().to_string();
+    assert_eq!(shared_item_res["item"]["imagePath"], shared_media_path);
+    assert_eq!(shared_item_res["item"]["mediaAssetId"], shared_media_id);
+
+    // 5. GET sorting (expired -> soon asc -> fresh asc -> none) & summary unaffected by filters
+    let (st, _, list_all) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/fridge/items",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let items = list_all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 14);
+    assert_eq!(items[0]["expiryState"], "expired");
+    assert_eq!(items[0]["id"], expired_id);
+    assert_eq!(items[1]["expiryState"], "soon");
+    assert_eq!(items.last().unwrap()["expiryState"], "none");
+
+    // Verify expiringSoon=1 returns only expired + soon, while summary still counts all 14 in_stock!
+    let (st, _, exp_only) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/fridge/items?expiringSoon=1",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let exp_items = exp_only["items"].as_array().unwrap();
+    assert!(exp_items
+        .iter()
+        .all(|i| i["expiryState"] == "expired" || i["expiryState"] == "soon"));
+    assert_eq!(exp_only["summary"]["totalInStock"], 14);
+    assert_eq!(exp_only["summary"]["expiredCount"], 1);
+    assert_eq!(
+        exp_only["summary"]["expiringSoonCount"].as_i64().unwrap() + 1,
+        exp_items.len() as i64
+    );
+
+    // Keyword search matches note (case-insensitive)
+    let (st, _, q_res) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/fridge/items?q=%E8%AE%B0%E5%BE%97%E6%89%94%E6%8E%89",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(q_res["items"].as_array().unwrap().len(), 1);
+    assert_eq!(q_res["items"][0]["id"], expired_id);
+
+    // 6. PATCH: extendDays from max(today, expiresAt), stickerKey update/clear, consumed -> restored in_stock
+    let (st, _, ext_expired) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/fridge/items/{expired_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "extendDays": 3, "stickerKey": "yogurt" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ext_expired["item"]["expiresAt"], add_d(3));
+    assert_eq!(ext_expired["item"]["expiryState"], "soon");
+    assert_eq!(ext_expired["item"]["stickerKey"], "yogurt");
+    assert_eq!(ext_expired["summary"]["expiredCount"], 0);
+
+    // Extending a future item extends from its existing expiresAt (+3 -> +33)
+    let (st, _, ext_future) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/fridge/items/{expired_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "extendDays": 30 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ext_future["item"]["expiresAt"], add_d(33));
+    assert_eq!(ext_future["item"]["expiryState"], "fresh");
+    assert_eq!(ext_future["item"]["stickerKey"], "yogurt"); // preserved when omitted
+
+    // Mark consumed -> consumedAt populated, summary.consumedTodayCount == 1, totalInStock == 13
+    let (st, _, consumed_res) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/fridge/items/{expired_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "status": "consumed", "stickerKey": null })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(consumed_res["item"]["status"], "consumed");
+    assert!(consumed_res["item"]["consumedAt"].as_i64().is_some());
+    assert_eq!(consumed_res["item"]["stickerKey"], Value::Null);
+    assert_eq!(consumed_res["summary"]["consumedTodayCount"], 1);
+    assert_eq!(consumed_res["summary"]["totalInStock"], 13);
+
+    // Restore back to in_stock -> consumedAt cleared, totalInStock == 14, consumedTodayCount == 0
+    let (st, _, restored_res) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/fridge/items/{expired_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "status": "in_stock", "clearExpiresAt": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(restored_res["item"]["status"], "in_stock");
+    assert_eq!(restored_res["item"]["consumedAt"], Value::Null);
+    assert_eq!(restored_res["item"]["expiresAt"], Value::Null);
+    assert_eq!(restored_res["item"]["expiryState"], "none");
+    assert_eq!(restored_res["summary"]["consumedTodayCount"], 0);
+    assert_eq!(restored_res["summary"]["totalInStock"], 14);
+
+    // 7. DELETE: standalone image deleted from disk, shared mediaAssetId file preserved!
+    let (st, _, del_b64) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/fridge/items/{b64_item_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(del_b64["ok"], true);
+    assert_eq!(del_b64["summary"]["totalInStock"], 13);
+    assert!(!state.config.upload_dir.join(&b64_img_path).exists());
+    assert!(!state.config.upload_dir.join(&b64_thumb_path).exists());
+
+    let (st, _, del_shared) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/fridge/items/{shared_fridge_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(del_shared["ok"], true);
+    assert_eq!(del_shared["summary"]["totalInStock"], 12);
+    // Shared media_assets file MUST NOT be deleted!
+    assert!(
+        state.config.upload_dir.join(&shared_media_path).exists(),
+        "deleting fridge item must never delete shared media_assets file"
+    );
+}
+
+// ── Test 30: Fridge family isolation & 3 new MCP tools (24 tools total) ──
+
+#[tokio::test]
+async fn fridge_family_isolation_and_mcp_tools_end_to_end() {
+    let (_tmp, state) = test_state();
+    let app = build_app(state.clone());
+
+    let (st, hdrs, _) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/setup",
+        None,
+        None,
+        Some(json!({ "familyName": "我家冰箱", "name": "厨神", "pin": "123456" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = extract_session_cookie(&hdrs);
+
+    // Issue existing-style recorder token and readonly token (zero re-issuance compatibility)
+    let (st, _, rec_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/me/tokens",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "Existing Recorder", "preset": "recorder" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let rec_token = rec_res["token"].as_str().unwrap().to_string();
+
+    let (st, _, ro_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/me/tokens",
+        Some(&cookie),
+        None,
+        Some(json!({ "name": "Existing Readonly", "preset": "readonly" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let ro_token = ro_res["token"].as_str().unwrap().to_string();
+
+    // Seed an item belonging to ANOTHER family directly into SQLite
+    let other_id = "other-family-item-1";
+    {
+        let conn = state.db.get().unwrap();
+        let now = now_sec();
+        conn.execute(
+            "INSERT INTO fridge_items
+             (id, family_id, name, category, zone, quantity, status, source, bought_at, expires_at, added_by, created_at, updated_at)
+             VALUES (?1, 'family-beta', '别人家的和牛', 'meat', 'chilled', '2 块', 'in_stock', 'manual', '2026-12-30', '2027-01-05', 'other-user', ?2, ?2)",
+            params![other_id, now],
+        )
+        .unwrap();
+    }
+
+    // Family isolation on REST: GET / PATCH / DELETE must not see or touch family-beta
+    let (st, _, get_res) = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/fridge/items?status=all",
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(get_res["items"].as_array().unwrap().len(), 0);
+    assert_eq!(get_res["summary"]["totalInStock"], 0);
+
+    let (st, _, patch_other) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/fridge/items/{other_id}"),
+        Some(&cookie),
+        None,
+        Some(json!({ "status": "consumed" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(patch_other["error"]["code"], "FRIDGE_ITEM_NOT_FOUND");
+
+    let (st, _, del_other) = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/fridge/items/{other_id}"),
+        Some(&cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(del_other["error"]["code"], "FRIDGE_ITEM_NOT_FOUND");
+
+    // 1. MCP tools/list -> 24 tools including the 3 new fridge tools
+    let (st, _, list_tools) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let tools = list_tools["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 24);
+    let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(tool_names.contains(&"list_fridge_items"));
+    assert!(tool_names.contains(&"batch_add_fridge_items"));
+    assert!(tool_names.contains(&"update_fridge_item"));
+
+    // 2. Readonly token denied on batch_add_fridge_items
+    let (st, _, ro_deny) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&ro_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "batch_add_fridge_items",
+                "arguments": { "items": [{ "name": "牛奶" }] }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ro_deny["result"]["isError"], true);
+    assert!(ro_deny["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("TOKEN_SCOPE_DENIED"));
+
+    // 3. Recorder calls batch_add_fridge_items with >50 items -> TOO_MANY_ITEMS error
+    let over50: Vec<Value> = (0..51).map(|i| json!({ "name": format!("菜{i}") })).collect();
+    let (st, _, mcp_51) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "batch_add_fridge_items",
+                "arguments": { "items": over50 }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(mcp_51["result"]["isError"], true);
+    assert!(mcp_51["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("TOO_MANY_ITEMS"));
+
+    // 4. Recorder calls batch_add_fridge_items (crop mode + sticker mode + idempotencyKey)
+    let png_b64 = BASE64_STD.encode(make_tiny_png());
+    let batch_call = json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "batch_add_fridge_items",
+            "arguments": {
+                "idempotencyKey": "mcp-fridge-crop-1",
+                "items": [
+                    {
+                        "name": "大葱",
+                        "category": "vegetable",
+                        "zone": "crisper",
+                        "quantity": "1 捆",
+                        "source": "agent_crop",
+                        "sourceBatchId": "tg-batch-42",
+                        "imageBase64": png_b64
+                    },
+                    {
+                        "name": "土鸡蛋",
+                        "category": "dairy_egg",
+                        "zone": "door",
+                        "quantity": "12 枚",
+                        "source": "agent_crop",
+                        "sourceBatchId": "tg-batch-42",
+                        "stickerKey": "egg_carton"
+                    }
+                ]
+            }
+        }
+    });
+    let (st, _, add_res) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(batch_call.clone()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(add_res["result"]["isError"], false);
+    let add_payload: Value =
+        serde_json::from_str(add_res["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(add_payload["items"].as_array().unwrap().len(), 2);
+    assert!(add_payload["items"][0]["imagePath"]
+        .as_str()
+        .unwrap()
+        .starts_with("fridge/"));
+    assert_eq!(add_payload["items"][1]["stickerKey"], "egg_carton");
+    assert_eq!(add_payload["summary"]["totalInStock"], 2);
+    let egg_id = add_payload["items"][1]["id"].as_str().unwrap().to_string();
+
+    // Replay same idempotencyKey -> identical result, no duplicate rows!
+    let (st, _, add_replay) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(batch_call),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let replay_payload: Value =
+        serde_json::from_str(add_replay["result"]["content"][0]["text"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(replay_payload["items"][1]["id"], egg_id);
+
+    // 5. MCP list_fridge_items (works with readonly token too, respects family isolation)
+    let (st, _, list_mcp) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&ro_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "list_fridge_items",
+                "arguments": { "zone": "door" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_mcp["result"]["isError"], false);
+    let list_payload: Value =
+        serde_json::from_str(list_mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(list_payload["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list_payload["items"][0]["id"], egg_id);
+    assert_eq!(list_payload["summary"]["totalInStock"], 2);
+
+    // 6. MCP update_fridge_item (updates status/quantity/extendDays, rejects other family)
+    let (st, _, upd_mcp) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "update_fridge_item",
+                "arguments": {
+                    "id": egg_id,
+                    "quantity": "6 枚",
+                    "extendDays": 5,
+                    "status": "consumed"
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(upd_mcp["result"]["isError"], false);
+    let upd_payload: Value =
+        serde_json::from_str(upd_mcp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(upd_payload["item"]["quantity"], "6 枚");
+    assert_eq!(upd_payload["item"]["status"], "consumed");
+    assert_eq!(upd_payload["summary"]["consumedTodayCount"], 1);
+    assert_eq!(upd_payload["summary"]["totalInStock"], 1);
+
+    let (st, _, upd_other_mcp) = send_json(
+        &app,
+        Method::POST,
+        "/api/mcp",
+        None,
+        Some(&rec_token),
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "update_fridge_item",
+                "arguments": { "id": other_id, "status": "consumed" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(upd_other_mcp["result"]["isError"], true);
+    assert!(upd_other_mcp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("FRIDGE_ITEM_NOT_FOUND"));
+
+    // Verify other family's item is still untouched in DB
+    let conn = state.db.get().unwrap();
+    let other_status: String = conn
+        .query_row(
+            "SELECT status FROM fridge_items WHERE id = ?1",
+            params![other_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(other_status, "in_stock");
 }

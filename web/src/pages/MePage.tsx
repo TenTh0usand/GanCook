@@ -25,7 +25,9 @@ import {
   useToast,
 } from '@/components/ui';
 import { useApp } from '@/context/AppContext';
+import { useFridge } from '@/context/FridgeContext';
 import { useI18n } from '@/i18n';
+import { FridgeGuideCard } from '@/kit/fridge';
 import { ApiError, api } from '@/lib/api';
 import { cn } from '@/lib/format';
 import type { DutyDay } from '@/kit/duties';
@@ -79,6 +81,7 @@ export default function MePage() {
     setAccent,
   } = useApp();
   const { locale, setLocale, t } = useI18n();
+  const { appearance, openGuide } = useFridge();
   const toast = useToast();
   const reduce = useLiveReducedMotion();
 
@@ -332,6 +335,11 @@ export default function MePage() {
               void handleToggleDuty(date, slot, kind, next)
             }
           />
+
+          {/* Live Photos & Grocery Upload Guide */}
+          <div data-me-fridge-guide="true">
+            <FridgeGuideCard {...appearance} onOpen={openGuide} />
+          </div>
         </div>
 
         {/* BLOCK 2 (Mobile Middle / Desktop Right Spanning): Appearance & Language + Personal API Access */}

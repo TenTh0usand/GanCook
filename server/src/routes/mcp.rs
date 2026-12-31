@@ -7,6 +7,11 @@ use crate::db::get_family_settings;
 use crate::error::{AppError, AppResult};
 use crate::routes::agent::build_kitchen_context;
 use crate::routes::drinks::{create_drink_order_core, list_drinks_core, CreateDrinkOrderInput};
+use crate::routes::fridge::{
+    create_fridge_items_core, list_fridge_items_core, update_fridge_item_core,
+    CreateFridgeItemInput, ListFridgeQuery, UpdateFridgeItemInput, FRIDGE_READ_SCOPES,
+    FRIDGE_WRITE_SCOPES,
+};
 use crate::routes::journals::{
     create_journal_core, list_journals_core, update_journal_core, ListJournalsQuery,
     SaveJournalInput,
@@ -554,6 +559,81 @@ fn mcp_tool_definitions() -> JsonValue {
                     "status": { "type": "string", "enum": ["published", "draft", "archived"] }
                 }
             }
+        },
+        {
+            "name": "list_fridge_items",
+            "description": "List family fridge / cold-storage inventory items with optional status, zone, category, expiringSoon, and keyword filters, plus full in-stock summary counts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["all", "in_stock", "consumed", "discarded"], "default": "in_stock" },
+                    "zone": { "type": "string", "enum": ["freezer", "chilled", "crisper", "door", "pantry"] },
+                    "category": { "type": "string", "enum": ["vegetable", "meat", "seafood", "fruit", "dairy_egg", "drink", "condiment", "cooked", "other"] },
+                    "expiringSoon": { "type": "boolean" },
+                    "q": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "batch_add_fridge_items",
+            "description": "Batch-add up to 50 fridge / cold-storage items in one call (ideal for Telegram multi-ingredient photo crop ingestion or system stickerKey mapping). Automatically estimates expiry dates from category and zone unless expiresAt is given or autoEstimateExpiry is false.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["items"],
+                "properties": {
+                    "idempotencyKey": { "type": "string" },
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object",
+                            "required": ["name"],
+                            "properties": {
+                                "name": { "type": "string" },
+                                "category": { "type": "string", "enum": ["vegetable", "meat", "seafood", "fruit", "dairy_egg", "drink", "condiment", "cooked", "other"] },
+                                "zone": { "type": "string", "enum": ["freezer", "chilled", "crisper", "door", "pantry"] },
+                                "quantity": { "type": "string" },
+                                "boughtAt": { "type": "string", "description": "YYYY-MM-DD" },
+                                "expiresAt": { "type": "string", "description": "YYYY-MM-DD" },
+                                "autoEstimateExpiry": { "type": "boolean" },
+                                "mediaAssetId": { "type": "string" },
+                                "stickerKey": { "type": "string", "maxLength": 40, "description": "Optional built-in HD ingredient sticker key (e.g. tomato, beef, egg)" },
+                                "imageBase64": { "type": "string" },
+                                "source": { "type": "string", "enum": ["prep_list", "manual", "agent_crop", "photo"] },
+                                "sourcePrepDate": { "type": "string", "description": "YYYY-MM-DD" },
+                                "sourceBatchId": { "type": "string" },
+                                "note": { "type": "string" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "update_fridge_item",
+            "description": "Partially update a fridge item (name, category, zone, quantity, expiresAt, extendDays, note, status, stickerKey, or image). Switching status to consumed/discarded records consumedAt; restoring to in_stock clears it.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "category": { "type": "string", "enum": ["vegetable", "meat", "seafood", "fruit", "dairy_egg", "drink", "condiment", "cooked", "other"] },
+                    "zone": { "type": "string", "enum": ["freezer", "chilled", "crisper", "door", "pantry"] },
+                    "quantity": { "type": "string" },
+                    "boughtAt": { "type": "string", "description": "YYYY-MM-DD" },
+                    "expiresAt": { "type": "string", "description": "YYYY-MM-DD or empty string to clear" },
+                    "clearExpiresAt": { "type": "boolean" },
+                    "extendDays": { "type": "integer", "description": "Days to extend from max(today, expiresAt)" },
+                    "note": { "type": "string" },
+                    "status": { "type": "string", "enum": ["in_stock", "consumed", "discarded"] },
+                    "stickerKey": { "type": ["string", "null"], "maxLength": 40 },
+                    "mediaAssetId": { "type": "string" },
+                    "imageBase64": { "type": "string" },
+                    "removeImage": { "type": "boolean" }
+                }
+            }
         }
     ]) {
         tools.extend(extra);
@@ -752,6 +832,21 @@ struct McpUpdateJournalArgs {
     id: String,
     #[serde(flatten)]
     input: SaveJournalInput,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpBatchAddFridgeItemsArgs {
+    items: Vec<CreateFridgeItemInput>,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpUpdateFridgeItemArgs {
+    id: String,
+    #[serde(flatten)]
+    input: UpdateFridgeItemInput,
 }
 
 async fn dispatch_tool_call(
@@ -1308,6 +1403,8 @@ async fn dispatch_tool_call(
                 source_url: parsed.source_url,
                 remove_image: false,
                 image_bytes,
+                video_bytes: None,
+                live_duration_ms: None,
             };
             let (_dish, body_str) = create_dish_from_form(
                 state,
@@ -1367,6 +1464,8 @@ async fn dispatch_tool_call(
                 source_url: parsed.source_url,
                 remove_image: parsed.remove_image.unwrap_or(false),
                 image_bytes,
+                video_bytes: None,
+                live_duration_ms: None,
             };
             let dish = update_dish_from_form(state, principal, &parsed.id, form).await?;
             Ok(Some(serde_json::to_string(&json!({ "dish": dish }))?))
@@ -1519,6 +1618,54 @@ async fn dispatch_tool_call(
                 &format!("MCP 更新食记《{}》", detail.journal.summary.title),
             );
             Ok(Some(text))
+        }
+
+        "list_fridge_items" => {
+            principal.require_any_scope(FRIDGE_READ_SCOPES)?;
+            let q: ListFridgeQuery = serde_json::from_value(args)?;
+            let conn = state.db.get()?;
+            let resp = list_fridge_items_core(&conn, &state.config.default_tz, principal, &q)?;
+            Ok(Some(serde_json::to_string(&resp)?))
+        }
+
+        "batch_add_fridge_items" => {
+            principal.require_any_scope(FRIDGE_WRITE_SCOPES)?;
+            let parsed: McpBatchAddFridgeItemsArgs = serde_json::from_value(args)?;
+            let idem_key = resolve_mcp_idem_key(parsed.idempotency_key.as_deref(), headers);
+            if let Some(ref key) = idem_key {
+                let conn = state.db.get()?;
+                if let Some((_status, body)) = check_idempotency(&conn, key, &principal.user.id)? {
+                    return Ok(Some(body));
+                }
+            }
+            let (_items, _summary, mcp_body) = create_fridge_items_core(
+                state,
+                principal,
+                parsed.items,
+                idem_key.as_deref(),
+                "/api/mcp#batch_add_fridge_items",
+                "mcp.batch_add_fridge_items",
+                false,
+            )
+            .await?;
+            Ok(Some(mcp_body))
+        }
+
+        "update_fridge_item" => {
+            principal.require_any_scope(FRIDGE_WRITE_SCOPES)?;
+            let parsed: McpUpdateFridgeItemArgs = serde_json::from_value(args)?;
+            let (item, summary) = update_fridge_item_core(
+                state,
+                principal,
+                &parsed.id,
+                parsed.input,
+                "mcp.update_fridge_item",
+            )
+            .await?;
+            Ok(Some(serde_json::to_string(&json!({
+                "item": item,
+                "summary": summary
+            }))?))
         }
 
         _ => Ok(None),

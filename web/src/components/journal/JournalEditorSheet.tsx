@@ -8,10 +8,15 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
+import { useOptionalFridge } from '@/context/FridgeContext';
 import { useI18n } from '@/i18n';
 import { NoteTypeSelect, noteGroup, type NoteType } from '@/kit/notes';
 import { ApiError, api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import {
+  compressImage,
+  isUnsupportedContainerImage,
+  tryTranscodeStillToJpeg,
+} from '@/lib/compress-image';
 import { cn, uploadUrl } from '@/lib/format';
 import type {
   DishItem,
@@ -21,45 +26,6 @@ import type {
 } from '@/lib/types';
 
 export const MAX_JOURNAL_DISHES = 50;
-
-function isUnsupportedJournalStill(file: File): boolean {
-  const type = file.type.toLowerCase();
-  const ext = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() ?? '' : '';
-  return (
-    /^(heic|heif|avif)$/.test(ext) ||
-    type === 'image/heic' ||
-    type === 'image/heif' ||
-    type === 'image/avif'
-  );
-}
-
-async function tryTranscodeStillToJpeg(file: File): Promise<File | null> {
-  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null;
-  try {
-    const bitmap = await createImageBitmap(file);
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(bitmap, 0, 0);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((res) => resolve(res), 'image/jpeg', 0.92),
-      );
-      if (!blob || !blob.size) return null;
-      const base = file.name.replace(/\.[^.]+$/, '') || 'photo';
-      return new File([blob], `${base}.jpg`, {
-        type: 'image/jpeg',
-        lastModified: file.lastModified || Date.now(),
-      });
-    } finally {
-      bitmap.close();
-    }
-  } catch {
-    return null;
-  }
-}
 
 export interface JournalEditorSheetProps {
   open: boolean;
@@ -87,6 +53,7 @@ export function JournalEditorSheet({
   onSaved,
 }: JournalEditorSheetProps) {
   const { locale, t } = useI18n();
+  const fridge = useOptionalFridge();
   const toast = useToast();
   const isEdit = editingDetail !== null;
   const activeSection: JournalSection = editingDetail?.journal.section ?? section;
@@ -116,6 +83,7 @@ export function JournalEditorSheet({
   // Paired Live Photo staged files (cover + optional MOV/MP4)
   const [pendingCover, setPendingCover] = useState<File | null>(null);
   const [pendingVideo, setPendingVideo] = useState<File | null>(null);
+  const [mediaInvalid, setMediaInvalid] = useState<'heic' | 'file' | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
 
   const [saving, setSaving] = useState(false);
@@ -168,24 +136,32 @@ export function JournalEditorSheet({
     setDishSearch('');
     setPendingCover(null);
     setPendingVideo(null);
+    setMediaInvalid(null);
     setUploadingMedia(false);
     setSaving(false);
     setConfirmDelete(false);
     setDeleting(false);
   }, [open, editingDetail, today]);
 
+  const heicErrorMessage =
+    locale === 'en'
+      ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+      : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。';
+
   const handleUploadMedia = async (coverFile: File, videoFile: File | null) => {
+    if (!coverFile.size) {
+      setMediaInvalid('file');
+      return;
+    }
     setUploadingMedia(true);
+    setMediaInvalid(null);
     try {
       let sourceCover = coverFile;
-      if (isUnsupportedJournalStill(coverFile)) {
+      if (isUnsupportedContainerImage(coverFile)) {
         const transcoded = await tryTranscodeStillToJpeg(coverFile);
         if (!transcoded) {
-          toast.error(
-            locale === 'en'
-              ? 'HEIC/HEIF originals are not supported directly. Please convert to JPG or PNG first.'
-              : '暂不支持直接上传 HEIC/HEIF 原图，请先转为 JPG/PNG 后再配对 MOV/MP4 上传。',
-          );
+          setMediaInvalid('heic');
+          toast.error(heicErrorMessage);
           return;
         }
         sourceCover = transcoded;
@@ -205,6 +181,7 @@ export function JournalEditorSheet({
       ]);
       setPendingCover(null);
       setPendingVideo(null);
+      setMediaInvalid(null);
       toast.success(
         res.media.kind === 'live_photo'
           ? locale === 'en'
@@ -221,11 +198,37 @@ export function JournalEditorSheet({
     }
   };
 
-  const handleQuickSingleUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
+  const handleQuickSingleUpload = async (files: File[]) => {
+    if (files.length === 0) return;
+    for (const file of files) {
       await handleUploadMedia(file, null);
     }
+  };
+
+  const handlePickPairCover = async (picked: File | null) => {
+    if (!picked) {
+      setPendingCover(null);
+      return;
+    }
+    if (!picked.size) {
+      setPendingCover(null);
+      setMediaInvalid('file');
+      return;
+    }
+    if (isUnsupportedContainerImage(picked)) {
+      const transcoded = await tryTranscodeStillToJpeg(picked);
+      if (!transcoded) {
+        setPendingCover(null);
+        setMediaInvalid('heic');
+        toast.error(heicErrorMessage);
+        return;
+      }
+      setPendingCover(transcoded);
+      setMediaInvalid(null);
+      return;
+    }
+    setPendingCover(picked);
+    setMediaInvalid(null);
   };
 
   const toggleDishId = (id: string) => {
@@ -679,28 +682,40 @@ export function JournalEditorSheet({
               disabled={busy}
               accept="image/jpeg,image/png,image/webp,image/gif,image/bmp"
               onChange={(e) => {
-                const files = e.currentTarget.files;
-                void handleQuickSingleUpload(files);
+                const files = Array.from(e.currentTarget.files ?? []);
                 e.currentTarget.value = '';
+                if (files.length) void handleQuickSingleUpload(files);
               }}
             />
-            <button
-              type="button"
-              data-journal-add-photo="true"
-              disabled={busy}
-              onClick={() => quickFileInputRef.current?.click()}
-              className="group/jadd inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-surface-muted px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
-            >
-              <span
-                data-press-inner="true"
-                className="inline-flex items-center gap-1.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/jadd:scale-[0.95] motion-reduce:transition-none motion-reduce:group-active/jadd:scale-100"
+            <div className="flex flex-wrap items-center gap-2">
+              {fridge && (
+                <button
+                  type="button"
+                  data-journal-upload-guide="true"
+                  onClick={fridge.openGuide}
+                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full border border-hairline bg-surface px-3 text-[13px] font-medium text-ink-secondary transition-colors hover:border-hairline-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
+                >
+                  {locale === 'en' ? 'Upload guide' : '上传指南'}
+                </button>
+              )}
+              <button
+                type="button"
+                data-journal-add-photo="true"
+                disabled={busy}
+                onClick={() => quickFileInputRef.current?.click()}
+                className="group/jadd inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-surface-muted px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
               >
-                <PlusIcon size={15} />
-                <span>
-                  {locale === 'en' ? 'Add photo / Motion Photo' : '上传照片 / 实况原图'}
+                <span
+                  data-press-inner="true"
+                  className="inline-flex items-center gap-1.5 transition-[transform,scale] duration-100 ease-[var(--ease-out)] group-active/jadd:scale-[0.95] motion-reduce:transition-none motion-reduce:group-active/jadd:scale-100"
+                >
+                  <PlusIcon size={15} />
+                  <span>
+                    {locale === 'en' ? 'Add photo / Motion Photo' : '上传照片 / 实况原图'}
+                  </span>
                 </span>
-              </span>
-            </button>
+              </button>
+            </div>
           </div>
 
           {/* Paired Live Photo (Cover + MOV/MP4) */}
@@ -714,8 +729,9 @@ export function JournalEditorSheet({
               disabled={busy}
               accept="image/jpeg,image/png,image/webp,image/gif,image/bmp"
               onChange={(e) => {
-                setPendingCover(e.currentTarget.files?.[0] ?? null);
+                const picked = e.currentTarget.files?.[0] ?? null;
                 e.currentTarget.value = '';
+                void handlePickPairCover(picked);
               }}
             />
             <button
@@ -782,6 +798,20 @@ export function JournalEditorSheet({
               {locale === 'en' ? 'Upload Live Photo' : '配对上传实况'}
             </Button>
           </div>
+
+          {mediaInvalid && (
+            <p
+              role="alert"
+              data-invalid-kind={mediaInvalid}
+              className="text-[13px] font-medium text-danger"
+            >
+              {mediaInvalid === 'heic'
+                ? heicErrorMessage
+                : locale === 'en'
+                  ? 'Choose a non-empty JPG, PNG, WebP, GIF or BMP image.'
+                  : '请选择非空的 JPG、PNG、WebP、GIF 或 BMP 图片。'}
+            </p>
+          )}
 
           {attachedMedia.length > 0 && (
             <ul className="space-y-2">

@@ -52,7 +52,7 @@ fn is_valid_upload_rel_path(rel: &str) -> bool {
     };
     if !matches!(
         dir,
-        "dishes" | "avatars" | "posters" | "prep" | "photos" | "drinks" | "media"
+        "dishes" | "avatars" | "posters" | "prep" | "photos" | "drinks" | "media" | "fridge"
     ) {
         return false;
     }

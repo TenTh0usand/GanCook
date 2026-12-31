@@ -11,7 +11,11 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import {
+  compressImage,
+  isUnsupportedContainerImage,
+  tryTranscodeStillToJpeg,
+} from '@/lib/compress-image';
 import type { UserSummary } from '@/lib/types';
 
 export interface EditProfileSheetProps {
@@ -41,6 +45,7 @@ async function cropSquareAvatar(file: File): Promise<File> {
         preset: 'avatar',
         maxSide: 1024,
         maxBytes: 2 * 1024 * 1024,
+        preserveMotionPhoto: false,
       });
     }
 
@@ -58,6 +63,7 @@ async function cropSquareAvatar(file: File): Promise<File> {
         preset: 'avatar',
         maxSide: 1024,
         maxBytes: 2 * 1024 * 1024,
+        preserveMotionPhoto: false,
       });
     }
 
@@ -73,6 +79,7 @@ async function cropSquareAvatar(file: File): Promise<File> {
         preset: 'avatar',
         maxSide: 1024,
         maxBytes: 2 * 1024 * 1024,
+        preserveMotionPhoto: false,
       });
     }
 
@@ -84,12 +91,14 @@ async function cropSquareAvatar(file: File): Promise<File> {
       preset: 'avatar',
       maxSide: 1024,
       maxBytes: 2 * 1024 * 1024,
+      preserveMotionPhoto: false,
     });
   } catch {
     return compressImage(file, {
       preset: 'avatar',
       maxSide: 1024,
       maxBytes: 2 * 1024 * 1024,
+      preserveMotionPhoto: false,
     });
   } finally {
     URL.revokeObjectURL(url);
@@ -102,7 +111,7 @@ export function EditProfileSheet({
   user,
   onUpdated,
 }: EditProfileSheetProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const toast = useToast();
 
   const [name, setName] = useState(user.name);
@@ -136,7 +145,20 @@ export function EditProfileSheet({
     if (!first) return;
     setProcessing(true);
     try {
-      const cropped = await cropSquareAvatar(first);
+      let source = first;
+      if (isUnsupportedContainerImage(first)) {
+        const transcoded = await tryTranscodeStillToJpeg(first);
+        if (!transcoded) {
+          toast.error(
+            locale === 'en'
+              ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+              : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。',
+          );
+          return;
+        }
+        source = transcoded;
+      }
+      const cropped = await cropSquareAvatar(source);
       const nextUrl = URL.createObjectURL(cropped);
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);

@@ -34,6 +34,60 @@ const paths = {
   empty: 'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8h.1',
 }
 
+// Strictly aligned with server `image` crate decoders (JPEG/PNG/WebP/GIF/BMP) + safe SVG
+const dishPhotoTypes =
+  '.jpg,.jpeg,.png,.webp,.gif,.bmp,.svg,image/jpeg,image/png,image/webp,image/gif,image/bmp,image/svg+xml'
+
+function fileExt(file: File) {
+  return file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() ?? '' : ''
+}
+
+function isUnsupportedContainerImage(file: File) {
+  const type = file.type.toLowerCase()
+  const ext = fileExt(file)
+  return /^(heic|heif|avif)$/.test(ext) ||
+    type === 'image/heic' || type === 'image/heif' || type === 'image/avif'
+}
+
+async function tryTranscodeStillToJpeg(file: File): Promise<File | null> {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null
+  try {
+    const bitmap = await createImageBitmap(file)
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = bitmap.width
+      canvas.height = bitmap.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      ctx.drawImage(bitmap, 0, 0)
+      const blob = await new Promise<Blob | null>(resolve =>
+        canvas.toBlob(result => resolve(result), 'image/jpeg', 0.92),
+      )
+      if (!blob || !blob.size) return null
+      const base = file.name.replace(/\.[^.]+$/, '') || 'photo'
+      return new File([blob], `${base}.jpg`, {
+        type: 'image/jpeg',
+        lastModified: file.lastModified || Date.now(),
+      })
+    } finally {
+      bitmap.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+function validDishFile(file: File) {
+  if (!file.size) return false
+  if (isUnsupportedContainerImage(file)) return false
+  const type = file.type.toLowerCase()
+  const ext = fileExt(file)
+  const unknown = !type || type === 'application/octet-stream'
+  if (!unknown && !type.startsWith('image/')) return false
+  return /^(jpe?g|png|webp|gif|bmp|svg)$/.test(ext) ||
+    /^image\/(jpeg|png|webp|gif|bmp|svg\+xml)$/.test(type)
+}
+
 function Glyph({ name }: { name: keyof typeof paths }) {
   return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" aria-hidden="true">
@@ -106,6 +160,7 @@ export function DishPhotoGallery(props: DishPhotoGalleryProps) {
   const locked = useRef(false)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [invalid, setInvalid] = useState<'heic' | 'file'>()
   const [confirming, setConfirming] = useState(false)
   const [viewer, setViewer] = useState<string | null>(null)
   const cover = primary(props)
@@ -125,6 +180,7 @@ export function DishPhotoGallery(props: DishPhotoGalleryProps) {
   // Clear stale action error whenever the controlled gallery photo list or cover updates.
   useLayoutEffect(() => {
     setFailed(false)
+    setInvalid(undefined)
   }, [photos.length, cover?.id])
 
   useLayoutEffect(() => {
@@ -157,6 +213,37 @@ export function DishPhotoGallery(props: DishPhotoGalleryProps) {
   function choose(next: number) {
     onActiveChange(photos[(next + photos.length) % photos.length].id)
     setFailed(false)
+    setInvalid(undefined)
+  }
+
+  async function handlePickerFiles(files: File[]) {
+    if (!files.length || locked.current || !editable || !onAddFiles) return
+    setFailed(false)
+    setInvalid(undefined)
+    const ready: File[] = []
+    for (const file of files) {
+      if (!file.size) {
+        setInvalid('file')
+        return
+      }
+      if (isUnsupportedContainerImage(file)) {
+        const transcoded = await tryTranscodeStillToJpeg(file)
+        if (!transcoded) {
+          setInvalid('heic')
+          return
+        }
+        ready.push(transcoded)
+        continue
+      }
+      if (!validDishFile(file)) {
+        setInvalid('file')
+        return
+      }
+      ready.push(file)
+    }
+    if (ready.length) {
+      void submit(() => onAddFiles(ready))
+    }
   }
 
   if (loading) return <p role="status">{en ? 'Loading photos…' : '正在读取照片…'}</p>
@@ -212,10 +299,10 @@ export function DishPhotoGallery(props: DishPhotoGalleryProps) {
         {editable && <div className="gc-dp-actions">
           {onAddFiles && <>
             <input ref={picker} type="file" hidden multiple disabled={pending}
-              accept="image/jpeg,image/png,image/webp,image/avif,image/svg+xml" onChange={event => {
+              accept={dishPhotoTypes} onChange={event => {
                 const files = Array.from(event.currentTarget.files ?? [])
                 event.currentTarget.value = ''
-                if (files.length) void submit(() => onAddFiles(files))
+                if (files.length) void handlePickerFiles(files)
               }} />
             <button type="button" className="gc-dp-add" disabled={pending} onClick={() => picker.current?.click()}>
               <span><Glyph name="add" />{en ? 'Add photos' : '添加照片'}</span>
@@ -231,6 +318,15 @@ export function DishPhotoGallery(props: DishPhotoGalleryProps) {
           </button>}
         </div>}
         {pending && <p role="status">{en ? 'Saving…' : '保存中…'}</p>}
+        {invalid && <p role="alert" data-invalid-kind={invalid}>
+          {invalid === 'heic'
+            ? (en
+                ? 'HEIC/HEIF/AVIF originals are not supported directly. Please convert to JPG or PNG first.'
+                : '暂不支持直接上传 HEIC/HEIF/AVIF 原图，请先转为 JPG/PNG 后再上传。')
+            : (en
+                ? 'Choose non-empty JPG, PNG, WebP, GIF, BMP or SVG images.'
+                : '请选择非空的 JPG、PNG、WebP、GIF、BMP 或 SVG 图片。')}
+        </p>}
         {failed && <p role="alert">{en ? 'Could not save. Please try again.' : '保存失败，请重试。'}</p>}
       </div>
     </div>

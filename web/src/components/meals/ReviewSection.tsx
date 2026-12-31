@@ -28,7 +28,7 @@ import {
 } from '@/kit/meal-live';
 import { useI18n } from '@/i18n';
 import { ApiError, api } from '@/lib/api';
-import { compressImage } from '@/lib/compress-image';
+import { compressImage, isAndroidMotionPhoto } from '@/lib/compress-image';
 import { cn, formatScoreX10, uploadUrl } from '@/lib/format';
 import { FLAVOR_DIMS } from '@/lib/roles';
 import type {
@@ -297,12 +297,14 @@ export function ReviewSection({
     let okCount = 0;
     try {
       for (const file of queue) {
-        const compressed = await compressImage(file, {
-          maxSide: 2048,
-          maxBytes: 2 * 1024 * 1024,
-          preset: 'photo',
-        });
-        await api.meals.uploadPhoto(mealId, compressed, 'review');
+        const prepared = (await isAndroidMotionPhoto(file))
+          ? file
+          : await compressImage(file, {
+              maxSide: 2048,
+              maxBytes: 2 * 1024 * 1024,
+              preset: 'photo',
+            });
+        await api.meals.uploadPhoto(mealId, prepared, 'review');
         okCount += 1;
       }
       if (okCount > 0) {
